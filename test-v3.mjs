@@ -2998,7 +2998,7 @@ async function main() {
   // v3.50: the sidebar footer shows the app version under Change
   // password, reading the same constant the header carries.
   check("version49: footer shows the app version", $("appVersion").textContent, "v" + sandbox.APP_VERSION);
-  check("version50: app version is 3.50", sandbox.APP_VERSION, "3.50");
+  check("version51: app version is 3.51", sandbox.APP_VERSION, "3.51");
   // Escape closes it the same way as X: back() first, hidden on popstate.
   const escBacksBefore = hist37.filter((c) => c[0] === "back").length;
   sandbox.document.listeners.keydown[0]({ key: "Escape" });
@@ -3328,6 +3328,25 @@ async function main() {
   // A file that isn't a Rebrickable export is refused before any call.
   await sandbox.importMocCsvText("rebrickable_parts_moc-888888-test.csv", "Not a CSV at all\n");
   check("moc: bad csv refused", $("addSetMsg").textContent.includes("doesn't look like a Rebrickable parts export"), true);
+
+  // --- v3.51: the real error body, not "Edge Function returned a non-2xx status code" ---
+  // Joseph's exact failure: the old import-set 404s on a MOC number, and
+  // in the browser the error body arrives as a Response, which the old
+  // code never read — so the app showed the generic message.
+  const oldFn404 = { data: null, error: { message: "Edge Function returned a non-2xx status code", context: { json: async () => ({ ok: false, error: "set_not_found", message: "Rebrickable has no set MOC-264975. Check the number — it usually ends in -1." }) } } };
+  check("err51: Response-context body reads", (await sandbox.readFnError(oldFn404)).error, "set_not_found");
+  check("err51: plain-object context still reads", (await sandbox.readFnError({ data: null, error: { message: "x", context: { ok: false, error: "bad_csv", message: "bad csv" } } })).error, "bad_csv");
+  check("err51: no context, no body", await sandbox.readFnError({ data: null, error: { message: "x" } }), null);
+  // The MOC import against the old function now says redeploy, once.
+  const callsBefore = dbCalls.filter((c) => c.fn === "import-set").length;
+  invokeHandler = async () => oldFn404;
+  await sandbox.importMocCsvText("rebrickable_parts_moc-264976-test-build.csv", "Part,Color,Quantity,Is Spare\n3001,0,1,False\n");
+  check("err51: old function shows the redeploy note", $("addSetMsg").textContent.includes("redeploy import-set"), true);
+  check("err51: known error is not retried", dbCalls.filter((c) => c.fn === "import-set").length - callsBefore, 1);
+  // A plain set lookup 404 now shows the friendly message too.
+  $("setNumInput").value = "99999-1";
+  await sandbox.lookupSet();
+  check("err51: lookup 404 shows the real message", $("addSetMsg").textContent.includes("Rebrickable has no set"), true);
 
   invokeHandler = null;
 

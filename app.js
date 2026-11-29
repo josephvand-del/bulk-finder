@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '3.50';
+var APP_VERSION = '3.51';
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -1588,10 +1588,27 @@ var pendingImport = null; // { set_num, name, year, num_parts, set_img_url, inve
 // The import-set function answers with { ok, cached, set, inventory, ... }
 // or { ok:false, error, message }. supabase-js may put the error body in
 // data or in error.context depending on the status — check both.
-function importErrorText(res) {
+// The real error body from a failed function call. supabase-js puts it
+// in error.context — as a plain object in tests, as a Response in the
+// browser (v3.37: context.json()). Without reading it, every non-2xx
+// shows only "Edge Function returned a non-2xx status code", which is
+// how the MOC import's old-function 404 hid as a mystery error (v3.51).
+async function readFnError(res) {
+  var payload = (res && res.data) || null;
+  if (payload && payload.error) return payload;
+  var ctx = (res && res.error && res.error.context) || null;
+  if (!ctx) return null;
+  if (typeof ctx.json === 'function') {
+    try { return await ctx.json(); } catch (e) { return null; }
+  }
+  if (ctx.error || ctx.message) return ctx;
+  return null;
+}
+
+function importErrorText(res, errBody) {
   var payload = (res && res.data) || null;
   var ctx = (res && res.error && res.error.context) || null;
-  var body = payload || ctx;
+  var body = errBody || (res && res._fnErr) || payload || ctx;
   if (body && body.message) return body.message;
   var code = body && body.error;
   if (code === 'set_not_found') return 'Rebrickable has no set with that number — check it and try again.';
@@ -1623,11 +1640,12 @@ async function invokeImportSet(body, onRetry) {
     lastRes = res;
     var payload = (res && res.data) || null;
     if (payload && payload.ok) return res;
-    var code = (payload && payload.error) || null;
-    if (!code) {
-      var ctx = (res && res.error && res.error.context) || null;
-      code = (ctx && ctx.error) || null;
-    }
+    // Read the error body once (a Response in the browser) so the retry
+    // decision and the message both see the real code — a plain
+    // context.error read sees nothing and the call retries pointlessly.
+    var errBody = await readFnError(res);
+    if (res) res._fnErr = errBody;
+    var code = (payload && payload.error) || (errBody && errBody.error) || null;
     if (code && IMPORT_NO_RETRY[code]) return res;
     if (attempt === 0) { if (onRetry) onRetry(); continue; }
     return res;
@@ -1696,12 +1714,13 @@ async function importMocCsvText(fileName, text) {
   }
   var payload = (res && res.data) || null;
   if (!payload || !payload.ok) {
-    var code = (payload && payload.error) || null;
-    if (!code) { var ctx = (res && res.error && res.error.context) || null; code = (ctx && ctx.error) || null; }
-    // The old import-set answers bad_set_num to a MOC number because it
-    // only knows set numbers — that means it hasn't been redeployed yet.
-    if (code === 'bad_set_num') { say('The import needs the updated import-set function — redeploy import-set from the Supabase dashboard, then pick the CSV again.'); return; }
-    say(importErrorText(res));
+    var errBody = (res && res._fnErr) || null;
+    var code = (payload && payload.error) || (errBody && errBody.error) || null;
+    // The old import-set answers bad_set_num or set_not_found to a MOC
+    // number because it only knows set numbers — either code with a CSV
+    // body means it hasn't been redeployed yet.
+    if (code === 'bad_set_num' || code === 'set_not_found') { say('The import needs the updated import-set function — redeploy import-set from the Supabase dashboard, then pick the CSV again.'); return; }
+    say(importErrorText(res, errBody));
     return;
   }
   pendingImport = {
@@ -1793,7 +1812,7 @@ async function lookupSet() {
     }
     var payload2 = (res2 && res2.data) || null;
     if (!payload2 || !payload2.ok) {
-      say(importErrorText(res2));
+      say(importErrorText(res2, await readFnError(res2)));
       return;
     }
     var results = payload2.results || [];
