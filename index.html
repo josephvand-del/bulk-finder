@@ -96,6 +96,8 @@
     <div class="add-set">
       <input id="setNumInput" type="text" placeholder="Set number or name, e.g. 8961-1 or Crystal King" aria-label="Set number or name">
       <button id="addSetBtn" class="btn">Add set</button>
+      <button id="csvUploadBtn" class="btn btn-small csv-upload-btn" type="button" title="Import a Rebrickable parts CSV as a custom build">⬆ CSV</button>
+      <input id="csvFileInput" type="file" accept=".csv,text/csv" hidden>
     </div>
     <div id="addSetResults" class="add-set-results" hidden></div>
     <div id="addSetPreview" class="add-set-preview" hidden>
@@ -118,6 +120,10 @@
     <h2>My sets</h2>
     <ul id="setList" class="set-list"></ul>
     <p id="noSetsMsg" class="muted">No sets yet — add one above.</p>
+
+    <h2>Custom builds</h2>
+    <ul id="customBuildList" class="set-list"></ul>
+    <p id="noCustomMsg" class="muted">No custom builds yet — tap ⬆ CSV next to Add a set and pick a Rebrickable parts export.</p>
 
     <h2>Bulk lists</h2>
     <ul id="bulkList" class="set-list"></ul>

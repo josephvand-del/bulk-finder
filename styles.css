@@ -162,6 +162,11 @@ input, select {
 .add-set-result-text { flex: 1; min-width: 0; }
 .add-set { display: flex; gap: 8px; }
 .add-set input { flex: 1; min-width: 0; }
+.add-set .csv-upload-btn { flex-shrink: 0; white-space: nowrap; }
+/* Custom builds (v3.50): the title is tap-to-rename. */
+.set-list .custom-title { cursor: pointer; }
+.set-list .custom-title:hover { text-decoration: underline; }
+.custom-title-input { width: 100%; font: inherit; font-weight: 700; padding: 2px 4px; border: 1px solid #888; border-radius: 4px; box-sizing: border-box; }
 .add-set-preview {
   margin-top: 10px;
   border: 2px solid #222;

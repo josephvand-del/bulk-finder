@@ -83,6 +83,14 @@ const fixtureInv10305 = {
     { id: "614126-6141-White", qty: 2, dim: "1 × 1 studs", colour: "White", any: false, tier: 1, cat: "Small pieces", img: "https://example.test/614126.jpg", name: "Tile 1 x 1" },
   ],
 };
+const fixtureInvMoc = {
+  set: "MOC-264975 UCS AT TE Minifig Scale W Interior", lots: 2, pieces: 5,
+  tiers: { 1: "MOST LIKELY IN BULK", 2: "MEDIUM — WORTH A DIG", 3: "LEAST LIKELY IN BULK" },
+  items: [
+    { id: "99781-99781-Black", qty: 2, dim: "", colour: "Black", any: false, tier: 2, cat: "Bricks", img: "https://example.test/99781.jpg", name: "Brick 2 x 4" },
+    { id: "28802-28802-Black", qty: 3, dim: "", colour: "Black", any: false, tier: 2, cat: "Bricks", img: "https://example.test/28802.jpg", name: "Brick 2 x 2" },
+  ],
+};
 
 /* ---------- Mock Supabase ---------- */
 const dbCalls = [];
@@ -671,6 +679,10 @@ async function main() {
   const header = html.slice(html.indexOf("<header"), html.indexOf("</header>"));
   check("layout: header holds no account controls", ["syncStatus", "logoutBtn", "changePwBtn", "userChip"].some((id) => header.includes(id)), false);
   check("layout: add-a-set above my sets", html.indexOf('id="addSetResults"') < html.indexOf('id="setList"'), true);
+  // v3.50 — Custom builds sit below My sets and above Bulk lists; the
+  // CSV upload icon sits next to Add a set.
+  check("layout: custom builds between my sets and bulk lists", html.indexOf('id="customBuildList"') > html.indexOf('id="setList"') && html.indexOf('id="customBuildList"') < html.indexOf('id="bulkList"'), true);
+  check("layout: csv upload sits next to add a set", html.indexOf('id="csvUploadBtn"') > html.indexOf('id="setNumInput"') && html.indexOf('id="csvUploadBtn"') < html.indexOf('id="addSetResults"'), true);
   check("layout: reset button is gone", html.includes('id="resetBtn"'), false);
   check("layout: no resetAll wiring left", appJsEarly.includes("resetAll"), false);
   check("layout: account footer at the very bottom", html.indexOf('id="setList"') < html.indexOf('sidebar-footer') && html.indexOf('sidebar-footer') < html.indexOf('id="syncStatus"'), true);
@@ -2983,10 +2995,10 @@ async function main() {
   // v3.49: each apply row shows the piece photo, so Joseph knows
   // what he's adding — the lot's element image, in the right colour.
   check("photo49: apply rows show the piece photo first", applyRows().map((r) => { const img = r.children.find((c) => c.tagName === "IMG"); return img && img.src; }), ["https://example.test/300126.jpg", "https://example.test/4541538.jpg"]);
-  // v3.49: the sidebar footer shows the app version under Change
+  // v3.50: the sidebar footer shows the app version under Change
   // password, reading the same constant the header carries.
   check("version49: footer shows the app version", $("appVersion").textContent, "v" + sandbox.APP_VERSION);
-  check("version49: app version is 3.49", sandbox.APP_VERSION, "3.49");
+  check("version50: app version is 3.50", sandbox.APP_VERSION, "3.50");
   // Escape closes it the same way as X: back() first, hidden on popstate.
   const escBacksBefore = hist37.filter((c) => c[0] === "back").length;
   sandbox.document.listeners.keydown[0]({ key: "Escape" });
@@ -3269,6 +3281,53 @@ async function main() {
   sandbox.bulkOptBlindBtn.listeners.click[0]();
   check("blind42: toggle turns blind off", sandbox.bulkOptBlind, false);
   check("blind42: exact batch size is 12", sandbox.suggestBatchSize(), 12);
+
+  // --- v3.50: Custom builds — Rebrickable MOC CSV import + rename ---
+  check("moc: filename parses MOC number + title", sandbox.parseMocCsvFilename("rebrickable_parts_moc-264975-ucs-at-te-minifig-scale-w-interior_0_6yob.csv"), { set_num: "MOC-264975", name: "UCS AT TE Minifig Scale W Interior" });
+  check("moc: filename without a MOC number", sandbox.parseMocCsvFilename("rebrickable_parts_8961-1-crystal-sweeper.csv"), null);
+  check("moc: csv header validates", sandbox.validateMocCsv("Part,Color,Quantity,Is Spare\n99781,0,2,False\n"), true);
+  check("moc: bad header fails", sandbox.validateMocCsv("Part,Colour,Qty\n99781,0,2\n"), false);
+  check("moc: isCustomBuild", sandbox.isCustomBuild({ set_num: "MOC-264975" }), true);
+  check("moc: regular set is not custom", sandbox.isCustomBuild({ set_num: "8961-1" }), false);
+  // Import the MOC CSV end to end (mocked function).
+  invokeHandler = async (name, opts) => ({
+    data: { ok: true, cached: false, set: { set_num: "MOC-264975", name: "UCS AT TE Minifig Scale W Interior", year: null, num_parts: 5, set_img_url: null }, inventory: fixtureInvMoc, lots: 2, pieces: 5 },
+    error: null,
+  });
+  await sandbox.importMocCsvText("rebrickable_parts_moc-264975-ucs-at-te-minifig-scale-w-interior_0_6yob.csv", "Part,Color,Quantity,Is Spare\n99781,0,2,False\n28802,0,2,False\n");
+  check("moc: imported set is tracked", !!sandbox.findSet("MOC-264975"), true);
+  check("moc: import message names lots + pieces", $("addSetMsg").textContent.includes("2 lots") && $("addSetMsg").textContent.includes("5 pieces"), true);
+  sandbox.renderSets();
+  check("moc: custom list has the MOC row", $("customBuildList").children.length, 1);
+  check("moc: my sets list has no MOC row", $("setList").children.filter((li) => li.children.some((c) => c.children && c.children[1] && c.children[1].textContent === "MOC-264975")).length, 0);
+  check("moc: no-custom message hidden", $("noCustomMsg").hidden, true);
+  // Custom rows have no drag grip and no Instructions button; the text
+  // div is the row's first child (regular rows have the grip first).
+  const mocRow = $("customBuildList").children[0];
+  check("moc: custom row title is the build name", mocRow.children[0].children[0].textContent, "UCS AT TE Minifig Scale W Interior");
+  check("moc: custom row number is the MOC number", mocRow.children[0].children[1].textContent, "MOC-264975");
+  check("moc: custom row has no instructions button", mocRow.children[0].children.some((c) => c.className === "instr-btn"), false);
+  // Rename by clicking the title.
+  const mocTitle = mocRow.children[0].children[0];
+  mocTitle.listeners.click[0]({ stopPropagation() {} });
+  const renameInput = mocTitle.children[0];
+  check("moc: title click opens an input", renameInput && renameInput.tagName, "INPUT");
+  renameInput.value = "AT-TE Big Build";
+  renameInput.listeners.blur[0]();
+  await sleep(10);
+  check("moc: renamed in the list", sandbox.findSet("MOC-264975").set_name, "AT-TE Big Build");
+  check("moc: rename upserted to cloud", dbCalls.some((c) => c.table === "user_sets" && c.op === "upsert" && c.rows && c.rows.set_name === "AT-TE Big Build"), true);
+  sandbox.renderSets();
+  check("moc: renamed title renders", $("customBuildList").children[0].children[0].children[0].textContent, "AT-TE Big Build");
+  // The old import-set answers bad_set_num to a MOC number — that means
+  // it hasn't been redeployed yet, and the app says so plainly.
+  invokeHandler = async () => ({ data: { ok: false, error: "bad_set_num", message: "Set numbers look like 10294-1." }, error: null });
+  await sandbox.importMocCsvText("rebrickable_parts_moc-999999-test-build.csv", "Part,Color,Quantity,Is Spare\n3001,0,1,False\n");
+  check("moc: old function shows the redeploy note", $("addSetMsg").textContent.includes("redeploy import-set"), true);
+  check("moc: failed import adds nothing", !!sandbox.findSet("MOC-999999"), false);
+  // A file that isn't a Rebrickable export is refused before any call.
+  await sandbox.importMocCsvText("rebrickable_parts_moc-888888-test.csv", "Not a CSV at all\n");
+  check("moc: bad csv refused", $("addSetMsg").textContent.includes("doesn't look like a Rebrickable parts export"), true);
 
   invokeHandler = null;
 

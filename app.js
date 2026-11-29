@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '3.49';
+var APP_VERSION = '3.50';
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -1595,6 +1595,7 @@ function importErrorText(res) {
   if (body && body.message) return body.message;
   var code = body && body.error;
   if (code === 'set_not_found') return 'Rebrickable has no set with that number — check it and try again.';
+  if (code === 'bad_csv') return 'That CSV didn\'t look like a Rebrickable parts export — check the file and try again.';
   if (code === 'no_api_key') return 'The Rebrickable key is not set up yet — add it in Supabase and try again.';
   if (code === 'rate_limited') return 'Rebrickable is busy right now — wait a minute and try again.';
   if (code === 'unauthorized') return 'Log in first — adding a set saves it to your account.';
@@ -1608,7 +1609,7 @@ function importErrorText(res) {
 // thrown network error, or a gateway failure with no error body (the
 // 75419-1 import died exactly like that once at the edge after ~35s
 // and worked on a manual retry) — gets ONE automatic retry.
-var IMPORT_NO_RETRY = { set_not_found: 1, bad_set_num: 1, unauthorized: 1, no_api_key: 1, rate_limited: 1 };
+var IMPORT_NO_RETRY = { set_not_found: 1, bad_set_num: 1, bad_csv: 1, unauthorized: 1, no_api_key: 1, rate_limited: 1 };
 async function invokeImportSet(body, onRetry) {
   var lastRes = null;
   for (var attempt = 0; attempt < 2; attempt++) {
@@ -1632,6 +1633,92 @@ async function invokeImportSet(body, onRetry) {
     return res;
   }
   return lastRes;
+}
+
+/* ---------- Custom builds: Rebrickable MOC CSV import (v3.50) ----------
+ * Rebrickable's API has no MOC support (removed 2020) and their terms
+ * ban scraping MOC pages, so a MOC only enters the app as its parts
+ * export CSV (Part,Color,Quantity,Is Spare). The file name carries the
+ * MOC number and the title slug — rebrickable_parts_moc-264975-ucs-
+ * at-te-minifig-scale-w-interior.csv — so the app reads both from the
+ * name and the import-set function enriches the rows into a full
+ * inventory (part names, pictures, categories). The custom build is
+ * stored as an ordinary user_sets row with set_num "MOC-264975", so it
+ * syncs, opens and ranks in the optimizer like any other set; only the
+ * sidebar section is separate. */
+function isCustomBuild(s) {
+  return /^MOC-/i.test((s && (s.set_num || s.key)) || '');
+}
+
+// "rebrickable_parts_moc-264975-ucs-at-te-minifig-scale-w-interior_0_6yob.csv"
+// -> { set_num: "MOC-264975", name: "UCS AT TE Minifig Scale W Interior" }.
+// The trailing _0_6yob is the upload suffix the app adds to saved files.
+// Short words (3 letters or fewer) stay uppercase — UCS, AT-TE, W —
+// which matches how MOC titles read. Null when the name has no MOC number.
+function parseMocCsvFilename(filename) {
+  var base = String(filename || '').replace(/\.csv$/i, '').replace(/_\d+_[A-Za-z0-9]+$/, '');
+  var m = /moc-(\d+)/i.exec(base);
+  if (!m) return null;
+  var slug = '';
+  var sm = /moc-\d+[-_](.+)$/i.exec(base);
+  if (sm) slug = sm[1];
+  var name = slug ? slug.split(/[-_]+/).map(function (w) {
+    return w.length <= 3 ? w.toUpperCase() : w.charAt(0).toUpperCase() + w.slice(1);
+  }).join(' ') : 'MOC-' + m[1];
+  return { set_num: 'MOC-' + m[1], name: name };
+}
+
+function validateMocCsv(text) {
+  if (typeof text !== 'string') return false;
+  var lines = text.split(/\r?\n/).filter(function (l) { return l.trim().length > 0; });
+  if (lines.length < 2) return false;
+  var header = lines[0].split(',').map(function (h) { return h.trim().toLowerCase(); });
+  return header.indexOf('part') >= 0 && header.indexOf('color') >= 0 && header.indexOf('quantity') >= 0;
+}
+
+async function importMocCsvText(fileName, text) {
+  var msg = $('addSetMsg');
+  function say(t) { if (msg) msg.textContent = t; }
+  if (!sb || !user) { say('Log in first — importing a CSV saves it to your account.'); return; }
+  var parsed = parseMocCsvFilename(fileName);
+  if (!parsed) { say('Couldn\'t find a MOC number in that file name — Rebrickable export files look like rebrickable_parts_moc-264975-....csv.'); return; }
+  if (findSet(parsed.set_num)) { say('That MOC is already in your list — open it from Custom builds below.'); return; }
+  if (!validateMocCsv(text)) { say('That file doesn\'t look like a Rebrickable parts export — it should start with Part,Color,Quantity,Is Spare.'); return; }
+  say('Importing ' + parsed.name + '…');
+  var res;
+  try {
+    res = await invokeImportSet({ csv: text, set_num: parsed.set_num, name: parsed.name }, function () {
+      say('Still importing — that one is taking a while, trying once more…');
+    });
+  } catch (e) {
+    say('Import failed — check your connection and try again.');
+    return;
+  }
+  var payload = (res && res.data) || null;
+  if (!payload || !payload.ok) {
+    var code = (payload && payload.error) || null;
+    if (!code) { var ctx = (res && res.error && res.error.context) || null; code = (ctx && ctx.error) || null; }
+    // The old import-set answers bad_set_num to a MOC number because it
+    // only knows set numbers — that means it hasn't been redeployed yet.
+    if (code === 'bad_set_num') { say('The import needs the updated import-set function — redeploy import-set from the Supabase dashboard, then pick the CSV again.'); return; }
+    say(importErrorText(res));
+    return;
+  }
+  pendingImport = {
+    set_num: payload.set.set_num, name: payload.set.name, year: payload.set.year,
+    num_parts: payload.set.num_parts, set_img_url: payload.set.set_img_url,
+    inventory: payload.inventory, lots: payload.lots, pieces: payload.pieces,
+    cached: !!payload.cached
+  };
+  await addImportedSet(true);
+}
+
+function importMocCsvFile(file) {
+  if (!file) return;
+  var reader = new FileReader();
+  reader.onload = function () { importMocCsvText(file.name, String(reader.result || '')); };
+  reader.onerror = function () { var msg = $('addSetMsg'); if (msg) msg.textContent = 'Couldn\'t read that file — try picking it again.'; };
+  reader.readAsText(file);
 }
 
 function showAddSetPreview(p) {
@@ -1957,12 +2044,19 @@ function endSetDrag() {
   setTimeout(function () { suppressNextRowClick = false; }, 350);
   // Commit: read the row order from the sidebar and reorder `sets`
   // to match, then save. Cloud refresh keeps this order (v3.30).
+  // Custom builds live in their own list below My sets (v3.50), so the
+  // order is read from both lists — a My-sets-only read is shorter
+  // than `sets` once a custom build exists and would never commit.
   var list = $('setList');
+  var customList = $('customBuildList');
   var order = [];
-  for (var i = 0; i < list.children.length; i++) {
-    var k = list.children[i].dataset && list.children[i].dataset.key;
-    if (k) order.push(k);
-  }
+  [list, customList].forEach(function (el) {
+    if (!el) return;
+    for (var i = 0; i < el.children.length; i++) {
+      var k = el.children[i].dataset && el.children[i].dataset.key;
+      if (k) order.push(k);
+    }
+  });
   if (order.length === sets.length) {
     sets.sort(function (a, b) { return order.indexOf(a.key) - order.indexOf(b.key); });
     saveLocalSets(sets.map(function (s) {
@@ -3676,15 +3770,58 @@ async function deleteSet(meta) {
   updateSyncStatus();
 }
 
-function renderSets() {
-  var list = $('setList');
-  list.innerHTML = '';
-  $('noSetsMsg').hidden = sets.length > 0;
-  $('seedBtn').style.display = findSet('8961-1') ? 'none' : '';
-  refreshImportButtons();
-  sets.forEach(function (s) {
-    var li = el('li', selectedKeys.indexOf(s.key) >= 0 ? 'active' : '');
-    li.dataset.key = s.key;
+/* ---------- Custom builds: tap the title to rename it in place ----------
+ * The title swaps for an input; Enter or leaving the field saves it to
+ * the account (the user_sets upsert keys on the MOC number) and to this
+ * device. Escape, or an empty name, keeps the old title. */
+function startRenameCustomTitle(nameDiv, s) {
+  if (!nameDiv) return;
+  var input = document.createElement('input');
+  input.type = 'text';
+  input.className = 'custom-title-input';
+  input.value = s.set_name || '';
+  input.setAttribute('aria-label', 'Rename custom build');
+  var done = false;
+  function commit(save) {
+    if (done) return;
+    done = true;
+    var next = save ? input.value.trim() : (s.set_name || '');
+    nameDiv.innerHTML = '';
+    nameDiv.textContent = next || s.set_name || s.set_num;
+    if (save && next && next !== s.set_name) renameCustomBuild(s, next);
+  }
+  input.addEventListener('click', function (e) { e.stopPropagation(); });
+  input.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') commit(true);
+    else if (e.key === 'Escape') commit(false);
+  });
+  input.addEventListener('blur', function () { commit(true); });
+  nameDiv.innerHTML = '';
+  nameDiv.appendChild(input);
+  if (input.focus) input.focus();
+  if (input.select) input.select();
+}
+
+async function renameCustomBuild(s, next) {
+  s.set_name = next;
+  var local = localSets();
+  local.forEach(function (m) { if (m.key === s.key || m.set_num === s.set_num) m.set_name = next; });
+  saveLocalSets(local);
+  if (user && sb) {
+    await createCloudSet({ set_num: s.set_num, set_name: next, total_parts: s.total_parts, total_lots: s.total_lots });
+  }
+  renderSets();
+  if (activeSetKey === s.key) renderSetView();
+}
+
+// One sidebar row, shared by My sets and Custom builds. Custom rows
+// have no drag grip (the reorder code only knows the My sets list) and
+// no Instructions button (MOCs have no in-app booklets); their title is
+// tap-to-rename instead.
+function buildSetRow(s, isCustom) {
+  var li = el('li', selectedKeys.indexOf(s.key) >= 0 ? 'active' : '');
+  li.dataset.key = s.key;
+  if (!isCustom) {
     // ⋮⋮ grip at the row's left edge: press it and the row lifts at
     // once for a reorder drag (v3.33). A tap on the grip does nothing.
     var grip = el('button', 'set-drag-handle', '⋮⋮');
@@ -3696,10 +3833,21 @@ function renderSets() {
     });
     grip.addEventListener('click', function (e) { e.stopPropagation(); });
     li.appendChild(grip);
-    var text = el('div', 'set-text');
-    text.appendChild(el('div', 'set-name', s.set_name));
-    text.appendChild(el('div', 'set-num', s.set_num));
-    text.appendChild(el('div', 'set-progress', setPercent(s)));
+  }
+  var text = el('div', 'set-text');
+  var nameDiv = el('div', 'set-name', s.set_name);
+  if (isCustom) {
+    nameDiv.classList.add('custom-title');
+    nameDiv.setAttribute('title', 'Tap to rename');
+    nameDiv.addEventListener('click', function (e) {
+      e.stopPropagation();
+      startRenameCustomTitle(nameDiv, s);
+    });
+  }
+  text.appendChild(nameDiv);
+  text.appendChild(el('div', 'set-num', s.set_num));
+  text.appendChild(el('div', 'set-progress', setPercent(s)));
+  if (!isCustom) {
     // Small Instructions button in the middle of the row, between the
     // stats and the thumbnail — opens the set's booklets in the viewer.
     var instrBtn = el('button', 'instr-btn', 'Instructions');
@@ -3709,38 +3857,54 @@ function renderSets() {
       openInstructions(s.set_num, s.set_name);
     });
     text.appendChild(instrBtn);
-    li.appendChild(text);
-    var imgUrl = setImageUrl(s);
-    if (imgUrl) {
-      var img = document.createElement('img');
-      img.className = 'set-thumb';
-      img.src = imgUrl;
-      img.alt = '';
-      img.addEventListener('error', function () { img.style.display = 'none'; });
-      li.appendChild(img);
-    }
-    // X on the row, right of the picture: delete the set (asks first).
-    var delBtn = el('button', 'set-del-btn', '×');
-    delBtn.type = 'button';
-    delBtn.setAttribute('aria-label', 'Delete ' + (s.set_name || s.set_num));
-    delBtn.addEventListener('click', function (e) {
-      e.stopPropagation(); // don't also open the set
-      showConfirm({
-        title: 'Delete this set?',
-        message: 'This removes ' + (s.set_name || s.set_num) + ' (' + s.set_num + ') and all its saved counts from this device and your account. You can add it again later.',
-        confirmLabel: 'Delete',
-        onConfirm: function () { deleteSet(s); }
-      });
+  }
+  li.appendChild(text);
+  var imgUrl = setImageUrl(s);
+  if (imgUrl) {
+    var img = document.createElement('img');
+    img.className = 'set-thumb';
+    img.src = imgUrl;
+    img.alt = '';
+    img.addEventListener('error', function () { img.style.display = 'none'; });
+    li.appendChild(img);
+  }
+  // X on the row, right of the picture: delete the set (asks first).
+  var delBtn = el('button', 'set-del-btn', '×');
+  delBtn.type = 'button';
+  delBtn.setAttribute('aria-label', 'Delete ' + (s.set_name || s.set_num));
+  delBtn.addEventListener('click', function (e) {
+    e.stopPropagation(); // don't also open the set
+    showConfirm({
+      title: 'Delete this set?',
+      message: 'This removes ' + (s.set_name || s.set_num) + ' (' + s.set_num + ') and all its saved counts from this device and your account. You can add it again later.',
+      confirmLabel: 'Delete',
+      onConfirm: function () { deleteSet(s); }
     });
-    li.appendChild(delBtn);
-    li.addEventListener('click', function () {
-      // A tap right after a grip drag ends is the drag's own
-      // release, not an open — swallow it (v3.33).
-      if (suppressNextRowClick) { suppressNextRowClick = false; return; }
-      openSet(s.key);
-    });
-    list.appendChild(li);
   });
+  li.appendChild(delBtn);
+  li.addEventListener('click', function () {
+    // A tap right after a grip drag ends is the drag's own
+    // release, not an open — swallow it (v3.33).
+    if (suppressNextRowClick) { suppressNextRowClick = false; return; }
+    openSet(s.key);
+  });
+  return li;
+}
+
+function renderSets() {
+  var list = $('setList');
+  var customList = $('customBuildList');
+  list.innerHTML = '';
+  if (customList) customList.innerHTML = '';
+  var regular = sets.filter(function (s) { return !isCustomBuild(s); });
+  var customs = sets.filter(isCustomBuild);
+  $('noSetsMsg').hidden = regular.length > 0;
+  var noCustom = $('noCustomMsg');
+  if (noCustom) noCustom.hidden = customs.length > 0;
+  $('seedBtn').style.display = findSet('8961-1') ? 'none' : '';
+  refreshImportButtons();
+  regular.forEach(function (s) { list.appendChild(buildSetRow(s, false)); });
+  customs.forEach(function (s) { if (customList) customList.appendChild(buildSetRow(s, true)); });
   renderSetPicker();
   renderBulkLists();
 }
@@ -6756,6 +6920,19 @@ function bindEvents() {
   $('importSeedBtn').addEventListener('click', importOldProgress);
   $('addSetBtn').addEventListener('click', lookupSet);
   $('setNumInput').addEventListener('keydown', function (e) { if (e.key === 'Enter') lookupSet(); });
+  // Upload icon next to Add a set (v3.50): pick a Rebrickable parts
+  // export CSV and it imports as a custom build. The input resets after
+  // every pick so the same file can be chosen again.
+  var csvBtn = $('csvUploadBtn');
+  var csvInput = $('csvFileInput');
+  if (csvBtn && csvInput) {
+    csvBtn.addEventListener('click', function () { csvInput.click(); });
+    csvInput.addEventListener('change', function () {
+      var file = csvInput.files && csvInput.files[0];
+      csvInput.value = '';
+      importMocCsvFile(file);
+    });
+  }
   $('addSetConfirmBtn').addEventListener('click', addImportedSet);
   $('addSetCancelBtn').addEventListener('click', function () {
     hideAddSetPreview();
