@@ -40,7 +40,11 @@ class StubEl {
       contains(c) { return self.className.split(" ").includes(c); },
     };
   }
-  appendChild(n) { this.children.push(n); return n; }
+  // appendChild / insertBefore move a node that is already a child,
+  // like the real DOM (v3.52: the drag tests drive the real
+  // dragMoveTo, which relies on this).
+  appendChild(n) { const i = this.children.indexOf(n); if (i >= 0) this.children.splice(i, 1); this.children.push(n); return n; }
+  insertBefore(n, ref) { const i = this.children.indexOf(n); if (i >= 0) this.children.splice(i, 1); const j = ref ? this.children.indexOf(ref) : -1; if (j >= 0) this.children.splice(j, 0, n); else this.children.push(n); return n; }
   addEventListener(t, fn) { (this.listeners[t] = this.listeners[t] || []).push(fn); }
   setAttribute(k, v) { this.attributes[k] = v; }
   querySelector() { return null; }
@@ -2998,7 +3002,7 @@ async function main() {
   // v3.50: the sidebar footer shows the app version under Change
   // password, reading the same constant the header carries.
   check("version49: footer shows the app version", $("appVersion").textContent, "v" + sandbox.APP_VERSION);
-  check("version51: app version is 3.51", sandbox.APP_VERSION, "3.51");
+  check("version52: app version is 3.52", sandbox.APP_VERSION, "3.52");
   // Escape closes it the same way as X: back() first, hidden on popstate.
   const escBacksBefore = hist37.filter((c) => c[0] === "back").length;
   sandbox.document.listeners.keydown[0]({ key: "Escape" });
@@ -3347,6 +3351,111 @@ async function main() {
   $("setNumInput").value = "99999-1";
   await sandbox.lookupSet();
   check("err51: lookup 404 shows the real message", $("addSetMsg").textContent.includes("Rebrickable has no set"), true);
+
+  // --- v3.52: grip drag up (audit — Joseph: down worked, up didn't).
+  // Root cause: dragMoveTo's single loop broke when it found the drop
+  // spot above the dragged row, before ever assigning `dragged`, so
+  // the `!dragged` guard bailed. Drive the real dragMoveTo both ways
+  // with rects that follow the DOM order, like a real browser.
+  if (!sandbox.findSet("10294-1")) {
+    sandbox.INVENTORIES["10294-1"] = fixtureInv10294;
+    sandbox.sets.push({ key: "10294-1", set_num: "10294-1", set_name: "Test Ship", total_parts: 10, total_lots: 3, user_set_id: "us-10294" });
+    sandbox.saveLocalSets(sandbox.sets);
+  }
+  sandbox.setSelected(["8961-1"]);
+  sandbox.renderSets();
+  const dragList = () => sandbox.document.getElementById("setList");
+  const dragOrder = () => dragList().children.map((li) => li.dataset.key);
+  const wireRects = () => {
+    dragList().children.forEach((li) => {
+      li.getBoundingClientRect = () => {
+        const idx = dragList().children.indexOf(li);
+        return { top: idx * 100, height: 100, bottom: idx * 100 + 100, left: 0, right: 300 };
+      };
+    });
+  };
+  wireRects();
+  check("drag52: rows to drag", dragList().children.length >= 3, true);
+  const upRow = dragList().children[2];
+  const upKey = upRow.dataset.key;
+  sandbox.beginSetDrag({ key: upKey }, upRow);
+  sandbox.dragMoveTo(40); // finger above the first row's midpoint
+  check("drag52: dragging up moves the row to the top", dragOrder()[0], upKey);
+  sandbox.dragMoveTo(250); // finger back down into the middle
+  check("drag52: dragging back down moves it again", dragOrder()[2], upKey);
+  sandbox.endSetDrag();
+  check("drag52: the up-then-down order commits", sandbox.sets.map((s) => s.key).slice(0, dragOrder().length), dragOrder());
+  // Drag the top row all the way down.
+  wireRects();
+  const downRow = dragList().children[0];
+  const downKey = downRow.dataset.key;
+  sandbox.beginSetDrag({ key: downKey }, downRow);
+  sandbox.dragMoveTo(550); // below every row's midpoint
+  check("drag52: dragging down moves the row to the bottom", dragOrder()[dragOrder().length - 1], downKey);
+  sandbox.endSetDrag();
+  check("drag52: the down order commits", sandbox.sets.map((s) => s.key).slice(0, dragOrder().length), dragOrder());
+
+  // --- v3.52: tapping a picture pops it up large.
+  // Sidebar thumbnails and optimizer tracked rows had the picture but
+  // no tap — only the suggestion rows did. The card photo already
+  // opened the 3D viewer; verify it still does.
+  sandbox.renderSets();
+  const sideRow = dragList().children.find((li) => li.children.some((c) => c.className === "set-thumb"));
+  check("img52: a sidebar row has a thumbnail", !!sideRow, true);
+  const sideThumb = sideRow.children.find((c) => c.className === "set-thumb");
+  let thumbStopped = false;
+  sideThumb.listeners.click[0]({ stopPropagation() { thumbStopped = true; } });
+  check("img52: sidebar thumbnail tap stops the row open", thumbStopped, true);
+  check("img52: sidebar thumbnail opens the picture popup", sandbox.suggLightboxEl && sandbox.suggLightboxEl.hidden, false);
+  check("img52: popup shows the set picture", sandbox.suggLightboxImg && sandbox.suggLightboxImg.src, sideThumb.src);
+  // Closing pops the history entry; the popstate that follows is
+  // what hides it (same pattern as the v3.38 X test).
+  sandbox.closeSuggLightbox();
+  sandbox._winListeners.popstate();
+  check("img52: popup closes again", sandbox.suggLightboxEl.hidden, true);
+  // Optimizer tracked rows: same popup, and the tap must not also
+  // open the apply popup.
+  const optR = { setKey: "8961-1", setName: "Crystal Sweeper", piecesCovered: 5, totalPieces: 10, lotsCovered: 2 };
+  const optRowEl = sandbox.optRow(optR, "bl-test");
+  const optThumb = optRowEl.children.find((c) => c.className === "sugg-thumb");
+  check("img52: tracked optimizer row has a thumbnail", !!optThumb, true);
+  let optStopped = false;
+  optThumb.listeners.click[0]({ stopPropagation() { optStopped = true; } });
+  check("img52: tracked thumbnail tap stops the apply popup", optStopped, true);
+  check("img52: tracked thumbnail opens the picture popup", sandbox.suggLightboxEl.hidden, false);
+  sandbox.closeSuggLightbox();
+  sandbox._winListeners.popstate();
+  // Card photo: tap still opens the 3D viewer popup. The viewer
+  // calls BulkFinder3D.show, so stub it here (the preload-only stub
+  // left by an earlier test has no show).
+  const prev3D = sandbox.BulkFinder3D;
+  sandbox.BulkFinder3D = { show() {}, hide() {}, queuePreload(items, cb) { return 0; }, preloadState() { return { running: false, done: 0, total: 0 }; } };
+  sandbox.setSelected(["8961-1"]);
+  sandbox.renderSetView();
+  const photoCard = sandbox.buildCard(sandbox.items[0]);
+  const photoDiv = photoCard.children.find((n) => n.className === "photo");
+  photoDiv.listeners.click[0]();
+  check("img52: card photo opens the 3D viewer", sandbox.document.getElementById("lightbox").hidden, false);
+  sandbox.closeViewer();
+  check("img52: viewer closes again", sandbox.document.getElementById("lightbox").hidden, true);
+  sandbox.BulkFinder3D = prev3D;
+
+  // --- v3.52: "Need most to least" / "Need least to most" sorts.
+  const html52 = fs.readFileSync("index.html", "utf8");
+  check("sort52: dropdown has Need most to least", html52.includes('value="needDesc">Need most to least'), true);
+  check("sort52: dropdown has Need least to most", html52.includes('value="needAsc">Need least to most'), true);
+  check("sort52: need sorts are valid view sorts", sandbox.VIEW_SORTS.indexOf("needDesc") >= 0 && sandbox.VIEW_SORTS.indexOf("needAsc") >= 0, true);
+  // A set key with no saved counts: remaining == quantity.
+  const needItems = [
+    { id: "3001-3001-Black", qty: 10, dim: "2 × 4 studs", colour: "Black", setKey: "TEST-1", name: "Brick 2 x 4", cat: "Bricks", img: "", tier: 1 },
+    { id: "3005-3005-White", qty: 2, dim: "1 × 1 studs", colour: "White", setKey: "TEST-1", name: "Brick 1 x 1", cat: "Bricks", img: "", tier: 1 },
+    { id: "3003-3003-Red", qty: 5, dim: "1 × 2 studs", colour: "Red", setKey: "TEST-1", name: "Brick 1 x 2", cat: "Bricks", img: "", tier: 1 },
+  ];
+  sandbox.viewSort = "needDesc";
+  check("sort52: need most first", sandbox.sortViewList(needItems).map((i) => i.qty), [10, 5, 2]);
+  sandbox.viewSort = "needAsc";
+  check("sort52: need least first", sandbox.sortViewList(needItems).map((i) => i.qty), [2, 5, 10]);
+  sandbox.viewSort = "volAsc";
 
   invokeHandler = null;
 

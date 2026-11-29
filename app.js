@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '3.51';
+var APP_VERSION = '3.52';
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -343,7 +343,7 @@ var cloudMergePromises = {};  // set_num -> in-flight cloud-merge promise
 var statusFilter = 'needed'; // all | needed | done (Still needed is the default)
 var colourFilter = 'all';     // all | family name
 var typeFilter = 'all';       // Rebrickable category name, or 'all'
-var viewSort = 'volAsc';      // volAsc | volDesc | priceAsc | priceDesc (v3.43)
+var viewSort = 'volAsc';      // volAsc | volDesc | needDesc | needAsc | groupAsc | priceAsc | priceDesc (v3.52 adds the need sorts)
 
 // ---------- View state (filters + set selection) ----------
 // Joseph's rule (2026-11-15): a refresh keeps whatever view he's on —
@@ -2041,15 +2041,23 @@ function dragMoveTo(clientY) {
   if (!dragActive || !dragKey) return;
   var list = $('setList');
   var rows = list.children;
+  // Find the dragged row FIRST. The scan for the drop spot below
+  // breaks as soon as it finds a row above the dragged one, so a
+  // single loop never reaches the dragged row on an upward move and
+  // the `!dragged` guard bails — up never moved, down always did.
+  // (v3.52 audit: Joseph — down worked, up didn't.)
   var dragged = null;
-  var before = null;
   for (var i = 0; i < rows.length; i++) {
-    var row = rows[i];
-    if (row.dataset && row.dataset.key === dragKey) { dragged = row; continue; }
+    if (rows[i].dataset && rows[i].dataset.key === dragKey) { dragged = rows[i]; break; }
+  }
+  if (!dragged) return;
+  var before = null;
+  for (var j = 0; j < rows.length; j++) {
+    var row = rows[j];
+    if (row === dragged) continue;
     var r = row.getBoundingClientRect();
     if (clientY < r.top + r.height / 2) { before = row; break; }
   }
-  if (!dragged) return;
   if (before === dragged.nextSibling) return; // already in that spot
   if (before === null && dragged === rows[rows.length - 1]) return;
   if (before) list.insertBefore(dragged, before);
@@ -2282,13 +2290,19 @@ var viewObserver = null; // IntersectionObserver auto-loading next batches
  * Price sorts read the BrickOwl price cache (bf:prices) per piece,
  * and a piece with no cached price sorts last in both price
  * directions, so an unpriced piece never outranks a priced one.
+ * Need sorts read remOf (pieces still to find, per lot) — "Need most
+ * to least" puts the biggest remaining lots first, so the pieces he
+ * still needs most of sit at the top of whatever sets are selected;
+ * "Need least to most" is the reverse, and a fully found lot sinks
+ * to the bottom in needDesc. Ties fall back to volume, then part
+ * key, like the price sorts.
  * Find later: holding a card asks "Bottom?" and parks the piece in
  * a Find later section at the bottom of the list. Bottomed pieces
  * bypass every filter (status, colour, type) and always show there,
  * ordered among themselves by the active sort. State is the part key
  * (partNum|colour), so a piece stays bottomed across sets and
  * sessions; it lives in localStorage only, never in the cloud. */
-var VIEW_SORTS = ['volAsc', 'volDesc', 'groupAsc', 'priceAsc', 'priceDesc'];
+var VIEW_SORTS = ['volAsc', 'volDesc', 'needDesc', 'needAsc', 'groupAsc', 'priceAsc', 'priceDesc'];
 function loadViewSort() {
   var v = LS.get('bf:viewSort', 'volAsc');
   return VIEW_SORTS.indexOf(v) >= 0 ? v : 'volAsc';
@@ -2368,6 +2382,19 @@ function sortViewList(list) {
       }
       var va = cardVolume(a) - cardVolume(b);
       return va !== 0 ? va : byKey(a, b);
+    });
+    return arr;
+  }
+  if (viewSort === 'needDesc' || viewSort === 'needAsc') {
+    // Need sorts (v3.52): order by the pieces still to find — the
+    // count the card already shows as "left", summed across sets in
+    // a merged view. Ties fall back to smallest first, then the key.
+    arr.sort(function (a, b) {
+      var na = remOf(a), nb = remOf(b);
+      var d = viewSort === 'needDesc' ? nb - na : na - nb;
+      if (d !== 0) return d;
+      var v = cardVolume(a) - cardVolume(b);
+      return v !== 0 ? v : byKey(a, b);
     });
     return arr;
   }
@@ -3885,6 +3912,13 @@ function buildSetRow(s, isCustom) {
     img.src = imgUrl;
     img.alt = '';
     img.addEventListener('error', function () { img.style.display = 'none'; });
+    // v3.52: tap the picture itself and it pops up large (the set
+    // picture lightbox) — the rest of the row still opens the set.
+    img.style.cursor = 'pointer';
+    img.addEventListener('click', function (e) {
+      if (e && e.stopPropagation) e.stopPropagation();
+      openSuggLightbox({ set_img_url: imgUrl, name: s.set_name || s.set_num });
+    });
     li.appendChild(img);
   }
   // X on the row, right of the picture: delete the set (asks first).
@@ -4747,6 +4781,13 @@ function optRow(r, listId) {
     thumb.src = imgUrl;
     thumb.alt = '';
     thumb.addEventListener('error', function () { thumb.style.display = 'none'; });
+    // v3.52: the tracked rows' pictures pop up like the suggestion
+    // rows' do below them — v3.45 added the picture but not the tap.
+    thumb.style.cursor = 'pointer';
+    thumb.addEventListener('click', function (e) {
+      if (e && e.stopPropagation) e.stopPropagation();
+      openSuggLightbox({ set_img_url: imgUrl, name: (meta && meta.set_name) || r.setName });
+    });
     row.appendChild(thumb);
   }
   var text = el('div', 'set-text');
