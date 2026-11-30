@@ -2348,6 +2348,42 @@ async function main() {
   sandbox.Blob = realBlob58; doc.createElement = realCreate58;
   sandbox.hideOrderModal();
 
+  // --- v3.59: the 23 part numbers BrickLink rejected on Joseph's
+  // Nov 30 upload (36 lines) now map to their BrickLink numbers.
+  // Verified Nov 30, 2026 (BrickLink's own pages for 2429c01/92946/
+  // 553; Brick Architect, Brick Explorer, LDraw keywords, ToyPro).
+  var map59 = [
+    ["54657", "44302"], ["11153", "61678"], ["14226c11", "x127c10pb01"],
+    ["4032a", "4032"], ["1927", "2429c01"], ["85045c01pr0001", "85045c01pb01"],
+    ["3069b", "3069"], ["973c01h12pr1432", "973pb0536c01"], ["3626bpr0558", "3626bpb0367"],
+    ["3070b", "3070"], ["61406pat0004", "61406pb03"], ["6223", "3003"],
+    ["42135", "32039"], ["3262", "553"], ["3484", "48729b"], ["60897", "4085d"],
+    ["64867pr0003", "64867pb01"], ["3040b", "3040"], ["15672", "92946"],
+    ["298c02", "4592c02"], ["72206", "72206pb01"], ["970c28pr0122", "970c07pb03"],
+    ["61332", "2780"],
+  ];
+  for (var i59 = 0; i59 < map59.length; i59++) {
+    check("map59: " + map59[i59][0] + " -> " + map59[i59][1], sandbox.brickLinkPartNum(map59[i59][0]), map59[i59][1]);
+  }
+  // The printed head keeps its 'b' (3626bpb0367, never 3626pb0558,
+  // a different head) and exports as a part in Yellow, not a minifig.
+  var head59 = sandbox.brickLinkPartFor({ id: "4542173-3626bpr0558-Bright_Yellow" }, 1);
+  check("map59: printed head id", head59.id, "3626bpb0367");
+  check("map59: printed head is a part", head59.type, "P");
+  check("map59: printed head colour is Yellow", head59.colour, 3);
+  // The string counts 10L on BrickLink, 11L on Rebrickable.
+  var str59 = sandbox.brickLinkPartFor({ id: "6096955-14226c11-Black" }, 1);
+  check("map59: string id", str59.id, "x127c10pb01");
+  check("map59: string colour is Black", str59.colour, 11);
+  // The hinge assembly stays one line, not two parts.
+  var hinge59 = sandbox.brickLinkPartFor({ id: "6672302-1927-Black" }, 4);
+  check("map59: hinge assembly id", hinge59.id, "2429c01");
+  check("map59: hinge assembly qty", hinge59.qty, 4);
+  // Transparent_Fluorescent_Green already maps to BrickLink 16
+  // (Trans-Neon Green) — the Trans-Green display name covers both
+  // 20 and 16, so the 64867pb01 / 3040b lines need no colour change.
+  check("map59: fluorescent green is BrickLink 16", sandbox.LEGO_TO_BRICKLINK["Transparent_Fluorescent_Green"], 16);
+
   // --- v3.33: optimizer — pieces covered, newest by year, price off.
   // Bulk: 3001 Black x6, 3747 Dark Grey x2, 30385 Trans-Blue x1,
   // 6141 White x2. 8961-1 covers 11 pieces in 4 lots (6141 is an
@@ -3140,7 +3176,7 @@ async function main() {
   // v3.50: the sidebar footer shows the app version under Change
   // password, reading the same constant the header carries.
   check("version49: footer shows the app version", $("appVersion").textContent, "v" + sandbox.APP_VERSION);
-  check("version58: app version is 3.58", sandbox.APP_VERSION, "3.58");
+  check("version59: app version is 3.59", sandbox.APP_VERSION, "3.59");
   // Escape closes it the same way as X: back() first, hidden on popstate.
   const escBacksBefore = hist37.filter((c) => c[0] === "back").length;
   sandbox.document.listeners.keydown[0]({ key: "Escape" });

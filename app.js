@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '3.58';
+var APP_VERSION = '3.59';
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -2867,6 +2867,31 @@ var LEGO_TO_BRICKLINK = {
  * 4073 (Plate, Round 1 x 1 — BrickLink never split the 6141/4073
  * mold), and 4623 is BrickLink 4623a (the 6mm bar arm; the bare 4623
  * "Undetermined Type" entry is gone). */
+/* v3.59 — twenty-three more, from Joseph's Nov 30 upload: BrickLink
+ * rejected 36 lines (23 unique parts) as "invalid or do not exist".
+ * Most are Rebrickable numbers BrickLink folds or renumbers
+ * (61332 -> 2780, the new Technic pin into the old slotted one;
+ * 3262 -> 553, the vented dome into 553; 15672 -> 92946, the new
+ * slope into the original; 6223 -> 3003, the ridgeless 2x2 into
+ * 3003; 42135 -> 32039; 54657 -> 44302; 11153 -> 61678; 3484 ->
+ * 48729b; 60897 -> 4085d). The variant letters fold into the base
+ * (4032a -> 4032, 3069b -> 3069, 3070b -> 3070, 3040b -> 3040).
+ * The printed/patterned ones take BrickLink's 'pb' numbering, and
+ * the print numbers do NOT align across systems — 3626bpr0558 is
+ * 3626bpb0367 (never 3626pb0558: a different head), 973c01h12pr1432
+ * is 973pb0536c01 (c01 = the torso+arms+hands assembly), 970c28pr0122
+ * is 970c07pb03, 85045c01pr0001 is 85045c01pb01, 61406pat0004 is
+ * 61406pb03, 64867pr0003 is 64867pb01, 72206 is 72206pb01 (BrickLink
+ * catalogues the rim+tyre assembly; Rebrickable splits rim and
+ * tyre), 1927 is 2429c01 (BrickLink's own page lists 1927 as an
+ * alternate), 14226c11 is x127c10pb01 (BrickLink counts the string
+ * 10L, Rebrickable 11L incl. studs), and 298c02 is 4592c02 (the
+ * Antenna Small Base with Black Lever). Verified Nov 30, 2026
+ * (BrickLink's own catalog pages for 2429c01/92946/553; Brick
+ * Architect, Brick Explorer, LDraw keywords, ToyPro). The colour
+ * flags on the same upload needed no change: Transparent_Fluorescent_
+ * Green already maps to BrickLink 16 (Trans-Neon Green) — the
+ * 'Trans-Green' display name covers both 20 and 16. */
 var REBRICKABLE_TO_BRICKLINK = {
   '30367': '553', '30385': '52', '30499': '3684a', '3747': '3747b',
   '41669': 'x346', '54196': '2654', '60169': { id: '3711', qtyMult: 21 },
@@ -2874,7 +2899,15 @@ var REBRICKABLE_TO_BRICKLINK = {
   '64786': { minifigByColour: { 'Transparent_Red': 'pm003', 'Transparent_Blue': 'pm004', 'Transparent_Bright_Orange': 'pm002', 'Transparent_Fluorescent_Green': 'pm005' } },
   '73587': '4592c02', '86209': '60601', '88072': '4623a',
   '30367b': '553', '3062b': '3062', '3650c': '3650b', '4623': '4623a',
-  '59900': '4589b', '6126a': '6126', '6141': '4073'
+  '59900': '4589b', '6126a': '6126', '6141': '4073',
+  '54657': '44302', '11153': '61678', '14226c11': 'x127c10pb01',
+  '4032a': '4032', '1927': '2429c01', '85045c01pr0001': '85045c01pb01',
+  '3069b': '3069', '973c01h12pr1432': '973pb0536c01',
+  '3626bpr0558': '3626bpb0367', '3070b': '3070', '61406pat0004': '61406pb03',
+  '6223': '3003', '42135': '32039', '3262': '553', '3484': '48729b',
+  '60897': '4085d', '64867pr0003': '64867pb01', '3040b': '3040',
+  '15672': '92946', '298c02': '4592c02', '72206': '72206pb01',
+  '970c28pr0122': '970c07pb03', '61332': '2780'
 };
 
 // The BrickLink identity for one inventory lot, or a skip reason.
