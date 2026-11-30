@@ -2355,7 +2355,7 @@ async function main() {
   var map59 = [
     ["54657", "44302"], ["11153", "61678"], ["14226c11", "x127c10pb01"],
     ["4032a", "4032"], ["1927", "2429c01"], ["85045c01pr0001", "85045c01pb01"],
-    ["3069b", "3069"], ["973c01h12pr1432", "973pb0536c01"], ["3626bpr0558", "3626bpb0367"],
+    ["3069b", "3069"], ["973c01h12pr1432", "973pb0536c01"],
     ["3070b", "3070"], ["61406pat0004", "61406pb03"], ["6223", "3003"],
     ["42135", "32039"], ["3262", "553"], ["3484", "48729b"], ["60897", "4085d"],
     ["64867pr0003", "64867pb01"], ["3040b", "3040"], ["15672", "92946"],
@@ -2365,12 +2365,14 @@ async function main() {
   for (var i59 = 0; i59 < map59.length; i59++) {
     check("map59: " + map59[i59][0] + " -> " + map59[i59][1], sandbox.brickLinkPartNum(map59[i59][0]), map59[i59][1]);
   }
-  // The printed head keeps its 'b' (3626bpb0367, never 3626pb0558,
-  // a different head) and exports as a part in Yellow, not a minifig.
-  var head59 = sandbox.brickLinkPartFor({ id: "4542173-3626bpr0558-Bright_Yellow" }, 1);
-  check("map59: printed head id", head59.id, "3626bpb0367");
-  check("map59: printed head is a part", head59.type, "P");
-  check("map59: printed head colour is Yellow", head59.colour, 3);
+  // v3.60 — the printed head has NO verified BrickLink number:
+  // 3626bpb0367 was Bricker's construction and BrickLink's uploader
+  // rejected it, so the lot is skipped and reported, never exported
+  // with a guessed number.
+  var head60 = sandbox.brickLinkPartFor({ id: "4542173-3626bpr0558-Bright_Yellow" }, 1);
+  check("map60: printed head is skipped", !!head60.skip, true);
+  check("map60: printed head skip names the rejected number", head60.skip.indexOf("3626bpb0367") >= 0, true);
+  check("map60: printed head has no export id", head60.id, undefined);
   // The string counts 10L on BrickLink, 11L on Rebrickable.
   var str59 = sandbox.brickLinkPartFor({ id: "6096955-14226c11-Black" }, 1);
   check("map59: string id", str59.id, "x127c10pb01");
@@ -3176,7 +3178,7 @@ async function main() {
   // v3.50: the sidebar footer shows the app version under Change
   // password, reading the same constant the header carries.
   check("version49: footer shows the app version", $("appVersion").textContent, "v" + sandbox.APP_VERSION);
-  check("version59: app version is 3.59", sandbox.APP_VERSION, "3.59");
+  check("version60: app version is 3.60", sandbox.APP_VERSION, "3.60");
   // Escape closes it the same way as X: back() first, hidden on popstate.
   const escBacksBefore = hist37.filter((c) => c[0] === "back").length;
   sandbox.document.listeners.keydown[0]({ key: "Escape" });

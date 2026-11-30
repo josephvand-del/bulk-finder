@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '3.59';
+var APP_VERSION = '3.60';
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -2877,8 +2877,7 @@ var LEGO_TO_BRICKLINK = {
  * 48729b; 60897 -> 4085d). The variant letters fold into the base
  * (4032a -> 4032, 3069b -> 3069, 3070b -> 3070, 3040b -> 3040).
  * The printed/patterned ones take BrickLink's 'pb' numbering, and
- * the print numbers do NOT align across systems — 3626bpr0558 is
- * 3626bpb0367 (never 3626pb0558: a different head), 973c01h12pr1432
+ * the print numbers do NOT align across systems — 973c01h12pr1432
  * is 973pb0536c01 (c01 = the torso+arms+hands assembly), 970c28pr0122
  * is 970c07pb03, 85045c01pr0001 is 85045c01pb01, 61406pat0004 is
  * 61406pb03, 64867pr0003 is 64867pb01, 72206 is 72206pb01 (BrickLink
@@ -2891,7 +2890,15 @@ var LEGO_TO_BRICKLINK = {
  * Architect, Brick Explorer, LDraw keywords, ToyPro). The colour
  * flags on the same upload needed no change: Transparent_Fluorescent_
  * Green already maps to BrickLink 16 (Trans-Neon Green) — the
- * 'Trans-Green' display name covers both 20 and 16. */
+ * 'Trans-Green' display name covers both 20 and 16.
+ * CORRECTION v3.60: 3626bpr0558 is NOT 3626bpb0367 — that was
+ * Bricker/Brickipedia's constructed number and BrickLink's uploader
+ * rejected it on Joseph's Nov 30 retry. BrickLink drops the 'b'
+ * for printed heads (LDraw 3626bpb1.dat -> BrickLink 3626pb0260,
+ * 3626bpsb.dat -> 3626psb) and uses its own print code, not
+ * Rebrickable's 0367; the true number for element 4542173 / design
+ * 64878 was not found, so the lot is skipped and reported, never
+ * exported with a guessed number. */
 var REBRICKABLE_TO_BRICKLINK = {
   '30367': '553', '30385': '52', '30499': '3684a', '3747': '3747b',
   '41669': 'x346', '54196': '2654', '60169': { id: '3711', qtyMult: 21 },
@@ -2903,7 +2910,7 @@ var REBRICKABLE_TO_BRICKLINK = {
   '54657': '44302', '11153': '61678', '14226c11': 'x127c10pb01',
   '4032a': '4032', '1927': '2429c01', '85045c01pr0001': '85045c01pb01',
   '3069b': '3069', '973c01h12pr1432': '973pb0536c01',
-  '3626bpr0558': '3626bpb0367', '3070b': '3070', '61406pat0004': '61406pb03',
+  '3070b': '3070', '61406pat0004': '61406pb03',
   '6223': '3003', '42135': '32039', '3262': '553', '3484': '48729b',
   '60897': '4085d', '64867pr0003': '64867pb01', '3040b': '3040',
   '15672': '92946', '298c02': '4592c02', '72206': '72206pb01',
@@ -2919,6 +2926,13 @@ var REBRICKABLE_TO_BRICKLINK = {
 function brickLinkPartFor(lot, rem) {
   var part = partNumOf(lot);
   var entry = REBRICKABLE_TO_BRICKLINK[part];
+  // v3.60 — the Power Miner printed head (element 4542173, design
+  // 64878) has NO verified BrickLink number: 3626bpb0367 was
+  // Bricker/Brickipedia's construction and BrickLink's uploader
+  // rejected it on Joseph's Nov 30 retry, so the lot is skipped and
+  // reported rather than exported with a guessed number. He adds
+  // the one head by hand on BrickLink.
+  if (part === '3626bpr0558') return { skip: 'no verified BrickLink number — BrickLink rejected 3626bpb0367' };
   if (entry && typeof entry === 'object' && entry.minifigByColour) {
     var pm = entry.minifigByColour[legoSegOf(lot)];
     if (!pm) return { skip: 'rock monster in ' + displayColour(lot) + ' — no known BrickLink minifig number' };
