@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '3.56';
+var APP_VERSION = '3.57';
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -6951,18 +6951,29 @@ function remainingLines() {
 }
 function remainingXml() {
   var r = remainingLines();
+  return { xml: xmlForItems(r.items), lines: r.items.length, pieces: r.pieces, skipped: r.skipped };
+}
+
+// XML-escape for the one free-text field in the exports (the part
+// number): real BrickLink ids are alphanumeric, but one stray & or <
+// would break the whole document — and at 6,000 lines a single bad
+// line fails the entire import. Numbers and the P/M type need none.
+function xmlEsc(s) {
+  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
+}
+function xmlForItems(items) {
   var lines = ['<INVENTORY>'];
-  r.items.forEach(function (it) {
+  items.forEach(function (it) {
     lines.push('  <ITEM>');
     lines.push('    <ITEMTYPE>' + (it.type || 'P') + '</ITEMTYPE>');
-    lines.push('    <ITEMID>' + it.part + '</ITEMID>');
+    lines.push('    <ITEMID>' + xmlEsc(it.part) + '</ITEMID>');
     lines.push('    <COLOR>' + it.colour + '</COLOR>');
     lines.push('    <MINQTY>' + it.qty + '</MINQTY>');
     lines.push('    <CONDITION>N</CONDITION>');
     lines.push('  </ITEM>');
   });
   lines.push('</INVENTORY>');
-  return { xml: lines.join('\n'), lines: r.items.length, pieces: r.pieces, skipped: r.skipped };
+  return lines.join('\n');
 }
 
 /* ---------- Order remaining: BrickStore .bsx (v3.34) ----------
@@ -6979,10 +6990,13 @@ function remainingXml() {
  * the wanted list it builds is identical. */
 function remainingBsx() {
   var r = remainingLines();
+  return { bsx: bsxForItems(r.items), lines: r.items.length, pieces: r.pieces, skipped: r.skipped };
+}
+function bsxForItems(items) {
   var lines = ['<?xml version="1.0" encoding="UTF-8"?>', '<BrickStoreXML>', '  <Inventory>'];
-  r.items.forEach(function (it) {
+  items.forEach(function (it) {
     lines.push('    <Item>');
-    lines.push('      <ItemID>' + it.part + '</ItemID>');
+    lines.push('      <ItemID>' + xmlEsc(it.part) + '</ItemID>');
     lines.push('      <ItemTypeID>' + (it.type || 'P') + '</ItemTypeID>');
     lines.push('      <ColorID>' + it.colour + '</ColorID>');
     lines.push('      <Qty>' + it.qty + '</Qty>');
@@ -6990,12 +7004,39 @@ function remainingBsx() {
     lines.push('    </Item>');
   });
   lines.push('  </Inventory>', '</BrickStoreXML>');
-  return { bsx: lines.join('\n'), lines: r.items.length, pieces: r.pieces, skipped: r.skipped };
+  return lines.join('\n');
+}
+
+/* ---------- Order remaining: chunks (v3.57) ----------
+ * A full remaining list is ~6,000 lines / ~860KB at Joseph's scale
+ * (35k pieces, Nov 30 2026) — the export itself parses clean, but
+ * the whole document never reached BrickLink intact: the paste came
+ * back cut off mid-file ("MINQTY must be terminated", "structures
+ * must start and end within the same entity"). Each chunk is a
+ * complete document of at most ORDER_CHUNK_LINES lines, small enough
+ * to paste or upload reliably and fast; import the chunks one at a
+ * time into the SAME wanted list — BrickLink adds the quantity when
+ * a part is already on the list, and a failed chunk rolls back only
+ * that chunk, so redo just it. The chunks slice the one sorted
+ * lines list, so together they hold exactly the full export. */
+var ORDER_CHUNK_LINES = 1000;
+function remainingChunks() {
+  var r = remainingLines();
+  var chunks = [];
+  for (var i = 0; i < r.items.length; i += ORDER_CHUNK_LINES) {
+    var items = r.items.slice(i, i + ORDER_CHUNK_LINES);
+    var pieces = 0;
+    items.forEach(function (it) { pieces += it.qty; });
+    chunks.push({ items: items, xml: xmlForItems(items), bsx: bsxForItems(items), lines: items.length, pieces: pieces });
+  }
+  return { chunks: chunks, items: r.items, lines: r.items.length, pieces: r.pieces, skipped: r.skipped };
 }
 
 var orderModal = null, orderXmlText = null, orderStatusEl = null, orderSummaryEl = null, orderSkippedEl = null;
 var orderScrollEl = null, orderSkippedSummary = null, orderSkippedList = null;
 var orderBsxBtn = null, orderXmlBtn = null, orderCopyBtn = null;
+var orderChunkRow = null, orderChunkBtns = [], orderChunks = [], orderAllItems = [];
+var orderTotalLines = 0, orderTotalPieces = 0, orderChunkIdx = -1;
 var lastRemainingXml = '';
 var lastRemainingBsx = '';
 function ensureOrderModal() {
@@ -7008,6 +7049,12 @@ function ensureOrderModal() {
   var title = document.createElement('h3');
   title.textContent = 'Order remaining';
   box.appendChild(title);
+  // v3.57 — chunk picker (hidden when the list fits in one chunk):
+  // All + one button per chunk; the downloads and Copy act on the
+  // chunk showing in the text area.
+  orderChunkRow = document.createElement('div');
+  orderChunkRow.className = 'order-chunks';
+  box.appendChild(orderChunkRow);
   // v3.56 — the middle scrolls and the buttons stay put: the box
   // caps at the viewport height (like the optimizer apply popup),
   // so a long skipped list can no longer push the downloads below
@@ -7081,28 +7128,86 @@ function skippedListText(skipped) {
 }
 function showOrderModal() {
   var m = ensureOrderModal();
-  var r = remainingXml();
-  lastRemainingXml = r.xml;
-  lastRemainingBsx = remainingBsx().bsx;
-  orderXmlText.value = r.xml;
-  orderSummaryEl.textContent = r.lines
-    ? r.lines + ' lines · ' + r.pieces + ' pieces · condition new — .bsx goes in BrickLink’s file picker; XML goes in BrickLink’s “Upload BrickLink XML format” tab (or import the .xml into Rebrickable).'
-    : 'Nothing left to order — every lot in this view is complete.';
-  if (r.skipped.length) {
+  var c = remainingChunks();
+  orderChunks = c.chunks;
+  orderAllItems = c.items;
+  orderTotalLines = c.lines;
+  orderTotalPieces = c.pieces;
+  buildOrderChunkRow();
+  selectChunk(orderChunks.length > 1 ? 0 : -1);
+  if (c.skipped.length) {
     orderSkippedEl.hidden = false;
-    orderSkippedSummary.textContent = skippedSummaryText(r.skipped);
-    orderSkippedList.textContent = skippedListText(r.skipped);
+    orderSkippedSummary.textContent = skippedSummaryText(c.skipped);
+    orderSkippedList.textContent = skippedListText(c.skipped);
   } else {
     orderSkippedEl.hidden = true;
-    orderSummaryEl.textContent += ' ' + skippedSummaryText(r.skipped);
+    orderSummaryEl.textContent += ' ' + skippedSummaryText(c.skipped);
   }
-  orderStatusEl.textContent = '';
   m.hidden = false;
+}
+// Rebuild the All / 1..N picker for this open (hidden when the list
+// fits in one chunk — small lists look exactly as before).
+function buildOrderChunkRow() {
+  orderChunkRow.innerHTML = '';
+  orderChunkBtns = [];
+  var n = orderChunks.length;
+  if (n <= 1) { orderChunkRow.hidden = true; return; }
+  orderChunkRow.hidden = false;
+  function chunkBtn(label, idx) {
+    var b = document.createElement('button');
+    b.type = 'button'; b.className = 'btn btn-small order-chunk';
+    b.textContent = label;
+    b.addEventListener('click', function () { selectChunk(idx); });
+    orderChunkRow.appendChild(b);
+    orderChunkBtns.push(b);
+  }
+  chunkBtn('All', -1);
+  for (var i = 0; i < n; i++) chunkBtn(String(i + 1), i);
+}
+// Load one chunk (or All, -1) into the text area, the copy/download
+// targets, and the summary. The summary carries the chunk's own
+// counts and the import rule: one chunk at a time into the same
+// wanted list, BrickLink adds quantities, a failed chunk rolls back
+// only that chunk.
+function selectChunk(idx) {
+  orderChunkIdx = idx;
+  var n = orderChunks.length;
+  var isAll = idx < 0;
+  var xml, bsx, lines, pieces;
+  if (isAll) {
+    xml = xmlForItems(orderAllItems);
+    bsx = bsxForItems(orderAllItems);
+    lines = orderTotalLines; pieces = orderTotalPieces;
+  } else {
+    xml = orderChunks[idx].xml;
+    bsx = orderChunks[idx].bsx;
+    lines = orderChunks[idx].lines; pieces = orderChunks[idx].pieces;
+  }
+  lastRemainingXml = xml;
+  lastRemainingBsx = bsx;
+  orderXmlText.value = xml;
+  orderSummaryEl.textContent = lines
+    ? (isAll
+        ? lines + ' lines · ' + pieces + ' pieces · condition new'
+        : 'Chunk ' + (idx + 1) + ' of ' + n + ' · ' + lines + ' lines · ' + pieces + ' pieces · condition new')
+      + ' — .bsx goes in BrickLink’s file picker; XML goes in BrickLink’s “Upload BrickLink XML format” tab (or import the .xml into Rebrickable).'
+      + (n > 1 ? ' Import one chunk at a time into the same wanted list — BrickLink adds quantities for parts already on it, and a failed chunk rolls back only that chunk.' : '')
+    : 'Nothing left to order — every lot in this view is complete.';
+  orderChunkBtns.forEach(function (b, bi) {
+    var active = (idx < 0 && bi === 0) || (idx >= 0 && bi === idx + 1);
+    b.className = 'btn btn-small order-chunk' + (active ? ' on' : '');
+  });
+  orderStatusEl.textContent = '';
+}
+function remainingFileName(ext) {
+  var base = 'bulk-finder-remaining-' + (selectedKeys.join('-') || 'sets');
+  if (orderChunkIdx >= 0 && orderChunks.length) base += '-chunk' + (orderChunkIdx + 1) + 'of' + orderChunks.length;
+  return base + '.' + ext;
 }
 function hideOrderModal() { if (orderModal) orderModal.hidden = true; }
 function downloadRemainingBsx() {
   try {
-    var name = 'bulk-finder-remaining-' + (selectedKeys.join('-') || 'sets') + '.bsx';
+    var name = remainingFileName('bsx');
     var blob = new Blob([lastRemainingBsx], { type: 'application/xml' });
     var url = URL.createObjectURL(blob);
     var a = document.createElement('a');
@@ -7119,7 +7224,7 @@ function downloadRemainingBsx() {
 }
 function downloadRemainingXml() {
   try {
-    var name = 'bulk-finder-remaining-' + (selectedKeys.join('-') || 'sets') + '.xml';
+    var name = remainingFileName('xml');
     var blob = new Blob([lastRemainingXml], { type: 'text/xml' });
     var url = URL.createObjectURL(blob);
     var a = document.createElement('a');

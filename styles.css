@@ -594,6 +594,11 @@ input, select {
 .order-modal .confirm-box { max-width: 560px; max-height: calc(100vh - 32px); max-height: calc(100dvh - 32px); display: flex; flex-direction: column; }
 .order-modal .confirm-box h3 { flex-shrink: 0; }
 .order-scroll { overflow-y: auto; min-height: 0; flex: 1 1 auto; }
+/* v3.57 — chunk picker row (hidden for a one-chunk list): All + one
+ * button per chunk, same active style as the scan chips. */
+.order-chunks { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 12px; flex-shrink: 0; }
+.order-chunks[hidden] { display: none; }
+.order-chunk.on { background: #222; color: #fff; border-color: #222; }
 .order-skipped { margin: 0 0 16px; }
 .order-skipped summary { cursor: pointer; font-weight: 700; }
 .order-skipped div { margin-top: 6px; }

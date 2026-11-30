@@ -2264,6 +2264,58 @@ async function main() {
   sandbox.hideOrderModal();
   check("order56: modal closes again", sandbox.orderModal.hidden, true);
 
+  // --- v3.57: Order remaining chunks (Joseph, live 2026-11-30: the
+  // full ~6,000-line / ~860KB export never reached BrickLink intact
+  // — the paste came back cut off mid-file, "MINQTY must be
+  // terminated" + "structures must start and end within the same
+  // entity". The export itself parses clean at that scale; the
+  // failure is the size of one document). Each chunk is a complete
+  // document of at most ORDER_CHUNK_LINES lines; import one chunk
+  // at a time into the same wanted list (BrickLink adds quantities).
+  // Small chunk size here so the 135-line fixture actually splits.
+  sandbox.setSelected(["8961-1"]);
+  const full57 = sandbox.remainingXml();
+  sandbox.ORDER_CHUNK_LINES = 5;
+  const c5 = sandbox.remainingChunks();
+  check("order57: 135 lines split into 27 chunks of 5", c5.chunks.length, 27);
+  check("order57: every chunk is at most 5 lines", c5.chunks.every((c) => c.lines <= 5), true);
+  check("order57: chunks hold exactly the full line count", c5.chunks.reduce((a, c) => a + c.lines, 0), full57.lines);
+  const fullQty57 = parseBlXml(full57.xml).reduce((a, l) => a + l.qty, 0);
+  check("order57: chunk pieces sum to the full export's quantities", c5.chunks.reduce((a, c) => a + c.pieces, 0), fullQty57);
+  const allChunkLines = [];
+  c5.chunks.forEach((c) => parseBlXml(c.xml).forEach((l) => allChunkLines.push(l)));
+  check("order57: chunk XMLs together parse back to the full export", allChunkLines, parseBlXml(full57.xml));
+  check("order57: a chunk's .bsx parses to the same lines as its XML", parseBsx(c5.chunks[1].bsx), parseBlXml(c5.chunks[1].xml));
+  check("order57: chunk 2 holds lines 6-10 of the full export", parseBlXml(c5.chunks[1].xml), parseBlXml(full57.xml).slice(5, 10));
+  // XML-escaping: one stray & or < must not break the document.
+  check("order57: xmlEsc escapes all five", sandbox.xmlEsc("A&B<C>\"D'E"), "A&amp;B&lt;C&gt;&quot;D&apos;E");
+  check("order57: a part id with & exports escaped", sandbox.xmlForItems([{ part: "12&34", type: "P", colour: 11, qty: 2 }]).includes("<ITEMID>12&amp;34</ITEMID>"), true);
+  // The modal: chunk picker appears, defaults to chunk 1, the three
+  // actions follow the selected chunk, All restores the full file.
+  sandbox.renderSetView();
+  const orderBtn57 = setView.children.find((c) => c.textContent === "Order remaining");
+  orderBtn57.listeners.click[0]();
+  check("order57: chunk row shows for a split list", sandbox.orderChunkRow.hidden, false);
+  check("order57: All + 27 chunk buttons", sandbox.orderChunkBtns.length, 28);
+  check("order57: chunk 1 is active on open", sandbox.orderChunkBtns[1].className.includes(" on"), true);
+  check("order57: modal opens on chunk 1", sandbox.orderXmlText.value, sandbox.orderChunks[0].xml);
+  check("order57: summary names the chunk", sandbox.orderSummaryEl.textContent.includes("Chunk 1 of 27"), true);
+  sandbox.orderChunkBtns[2].listeners.click[0]();
+  check("order57: tapping chunk 2 loads its XML", sandbox.orderXmlText.value, sandbox.orderChunks[1].xml);
+  check("order57: chunk 2 is active after the tap", sandbox.orderChunkBtns[2].className.includes(" on"), true);
+  check("order57: chunk 2 file is named for the chunk", sandbox.remainingFileName("xml"), "bulk-finder-remaining-8961-1-chunk2of27.xml");
+  sandbox.orderChunkBtns[0].listeners.click[0]();
+  check("order57: All restores the full XML", sandbox.orderXmlText.value, full57.xml);
+  check("order57: All file has no chunk suffix", sandbox.remainingFileName("xml"), "bulk-finder-remaining-8961-1.xml");
+  sandbox.hideOrderModal();
+  // Back to the real chunk size: 135 lines is one chunk, the picker
+  // hides and the modal looks exactly as before.
+  sandbox.ORDER_CHUNK_LINES = 1000;
+  orderBtn57.listeners.click[0]();
+  check("order57: one chunk hides the picker", sandbox.orderChunkRow.hidden, true);
+  check("order57: one chunk shows the full list", sandbox.orderSummaryEl.textContent.includes(full57.lines + " lines"), true);
+  sandbox.hideOrderModal();
+
   // --- v3.33: optimizer — pieces covered, newest by year, price off.
   // Bulk: 3001 Black x6, 3747 Dark Grey x2, 30385 Trans-Blue x1,
   // 6141 White x2. 8961-1 covers 11 pieces in 4 lots (6141 is an
@@ -3056,7 +3108,7 @@ async function main() {
   // v3.50: the sidebar footer shows the app version under Change
   // password, reading the same constant the header carries.
   check("version49: footer shows the app version", $("appVersion").textContent, "v" + sandbox.APP_VERSION);
-  check("version56: app version is 3.56", sandbox.APP_VERSION, "3.56");
+  check("version57: app version is 3.57", sandbox.APP_VERSION, "3.57");
   // Escape closes it the same way as X: back() first, hidden on popstate.
   const escBacksBefore = hist37.filter((c) => c[0] === "back").length;
   sandbox.document.listeners.keydown[0]({ key: "Escape" });
