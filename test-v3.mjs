@@ -3018,7 +3018,7 @@ async function main() {
   // v3.50: the sidebar footer shows the app version under Change
   // password, reading the same constant the header carries.
   check("version49: footer shows the app version", $("appVersion").textContent, "v" + sandbox.APP_VERSION);
-  check("version53: app version is 3.53", sandbox.APP_VERSION, "3.53");
+  check("version55: app version is 3.55", sandbox.APP_VERSION, "3.55");
   // Escape closes it the same way as X: back() first, hidden on popstate.
   const escBacksBefore = hist37.filter((c) => c[0] === "back").length;
   sandbox.document.listeners.keydown[0]({ key: "Escape" });
@@ -3323,10 +3323,12 @@ async function main() {
   check("moc: no-custom message hidden", $("noCustomMsg").hidden, true);
   // Custom rows have no drag grip and no Instructions button; the text
   // div is the row's first child (regular rows have the grip first).
+  // (v3.55: a photo-less custom does have a Find photo button, same
+  // instr-btn class — the check below is by label, not by class.)
   const mocRow = $("customBuildList").children[0];
   check("moc: custom row title is the build name", mocRow.children[0].children[0].textContent, "UCS AT TE Minifig Scale W Interior");
   check("moc: custom row number is the MOC number", mocRow.children[0].children[1].textContent, "MOC-264975");
-  check("moc: custom row has no instructions button", mocRow.children[0].children.some((c) => c.className === "instr-btn"), false);
+  check("moc: custom row has no instructions button", mocRow.children[0].children.some((c) => c.textContent === "Instructions"), false);
   // Rename by clicking the title.
   const mocTitle = mocRow.children[0].children[0];
   mocTitle.listeners.click[0]({ stopPropagation() {} });
@@ -3534,6 +3536,91 @@ async function main() {
   check("group53: small Technic pieces top the page", smallSorted.map((i) => i.cat), ['Small pieces', 'Small pieces', 'Bricks', 'Bricks']);
   check("group53: smallest first inside the Bricks run", smallSorted.slice(2).map((i) => i.dim), ['1 × 1 studs', '2 × 4 studs']);
   sandbox.viewSort = 'volAsc';
+
+  // --- v3.55: MOC set photos — auto-backfill, no key ---
+  // Joseph, Nov 29: "Have it auto add images to all the custom mocs
+  // in there already" + "those custom moc list better be saved to the
+  // subabase like all the other sets". The lookup-moc-photo function
+  // HEAD-checks Rebrickable's public image CDN for moc-<number>.jpg
+  // (verified live: 4/4 MOCs answer 200 image/jpeg) — no key, no
+  // search engine, no Rebrickable page ever fetched. Google's official
+  // image-search API is the switchable upgrade (one env var on the
+  // function). The photo is that MOC number's own main photo, so the
+  // app saves it straight away — no preview step.
+  sandbox.mocPhotoAttempted = {};
+  sandbox.mocPhotoBackfillRunning = false;
+  const mocPhotoMock = async (name, opts) => {
+    if (name === "lookup-moc-photo") {
+      const b = (opts && opts.body) || {};
+      if (b.save === true) return { data: { ok: true, saved: true, set_num: b.set_num, image_url: b.image_url }, error: null };
+      const num = String(b.set_num || "").replace(/^MOC-/i, "");
+      const url = "https://cdn.rebrickable.com/media/mocs/moc-" + num + ".jpg";
+      return { data: { ok: true, provider: "cdn", set_num: b.set_num, name: null, imageUrl: url, sourceUrl: url, candidates: [{ imageUrl: url, name: null, sourceUrl: url }] }, error: null };
+    }
+    return { data: null, error: { message: "no handler" } };
+  };
+  invokeHandler = mocPhotoMock;
+  const mocInv55 = (num) => ({ set: "MOC-" + num, lots: 1, pieces: 1, items: [{ id: "x-3001-Black", qty: 1, colour: "Black", any: false, tier: 2, cat: "Bricks", img: "", name: "Brick 2 x 4" }] });
+  sandbox.INVENTORIES["MOC-249135"] = mocInv55(249135);
+  sandbox.INVENTORIES["MOC-265406"] = mocInv55(265406);
+  sandbox.INVENTORIES["MOC-237255"] = { ...mocInv55(237255), set_img_url: "https://cdn.rebrickable.com/media/mocs/moc-237255.jpg" };
+  sandbox.sets.push(
+    { key: "MOC-249135", set_num: "MOC-249135", set_name: "Sandcrawler Modified", total_parts: 1, total_lots: 1, user_set_id: "us-MOC-249135" },
+    { key: "MOC-265406", set_num: "MOC-265406", set_name: "Empowered Earth Monster", total_parts: 1, total_lots: 1, user_set_id: "us-MOC-265406" },
+    { key: "MOC-237255", set_num: "MOC-237255", set_name: "Ninjago ICE Dragon", total_parts: 1, total_lots: 1, user_set_id: "us-MOC-237255" },
+  );
+  sandbox.saveLocalSets(sandbox.sets);
+  sandbox.renderSets();
+  // The rows render synchronously; the backfill is still in flight.
+  const mocRow249 = $("customBuildList").children.find((li) => li.dataset.key === "MOC-249135");
+  const mocRow237 = $("customBuildList").children.find((li) => li.dataset.key === "MOC-237255");
+  check("photo55: photo-less custom has a Find photo button", mocRow249.children[0].children.some((c) => c.className === "instr-btn" && c.textContent === "Find photo"), true);
+  check("photo55: custom with a photo has no Find photo button", mocRow237.children[0].children.some((c) => c.className === "instr-btn" && c.textContent === "Find photo"), false);
+  await sleep(50);
+  // The v3.50 AT-TE (no photo yet, attempt flag reset above) is in the
+  // same pass, so the backfill covers three builds, not two.
+  check("photo55: backfill photographed the AT-TE", sandbox.INVENTORIES["MOC-264975"].set_img_url, "https://cdn.rebrickable.com/media/mocs/moc-264975.jpg");
+  check("photo55: backfill photographed the Sandcrawler", sandbox.INVENTORIES["MOC-249135"].set_img_url, "https://cdn.rebrickable.com/media/mocs/moc-249135.jpg");
+  check("photo55: backfill photographed the Earth Monster", sandbox.INVENTORIES["MOC-265406"].set_img_url, "https://cdn.rebrickable.com/media/mocs/moc-265406.jpg");
+  check("photo55: the build that already had a photo was never looked up", dbCalls.filter((c) => c.fn === "lookup-moc-photo" && c.body && c.body.set_num === "MOC-237255").length, 0);
+  check("photo55: every photo was saved through the function", dbCalls.filter((c) => c.fn === "lookup-moc-photo" && c.body && c.body.save === true).length, 3);
+  check("photo55: status names the count", $("customPhotoMsg").textContent.includes("Photos added to 3 custom builds"), true);
+  // A second pass does nothing — one attempt per build per session.
+  const photoCallsMid = dbCalls.filter((c) => c.fn === "lookup-moc-photo").length;
+  await sandbox.backfillMocPhotos();
+  check("photo55: backfill does not run twice", dbCalls.filter((c) => c.fn === "lookup-moc-photo").length - photoCallsMid, 0);
+  // A MOC with no photo on the CDN: the lookup misses once (no retry),
+  // nothing is saved, and the message says so.
+  invokeHandler = async (name, opts) => {
+    if (name === "lookup-moc-photo") return { data: { ok: false, error: "moc_not_found", message: "No photo found for that MOC — Rebrickable has no main photo for it yet." }, error: null };
+    return { data: null, error: { message: "no handler" } };
+  };
+  sandbox.INVENTORIES["MOC-238731"] = mocInv55(238731);
+  sandbox.sets.push({ key: "MOC-238731", set_num: "MOC-238731", set_name: "Ninjago Fire Dragon", total_parts: 1, total_lots: 1, user_set_id: "us-MOC-238731" });
+  sandbox.saveLocalSets(sandbox.sets);
+  const missBefore = dbCalls.filter((c) => c.fn === "lookup-moc-photo").length;
+  check("photo55: lookup miss returns false", await sandbox.fetchMocPhoto("MOC-238731"), false);
+  check("photo55: lookup miss is not retried", dbCalls.filter((c) => c.fn === "lookup-moc-photo").length - missBefore, 1);
+  check("photo55: lookup miss saves nothing", dbCalls.filter((c) => c.fn === "lookup-moc-photo" && c.body && c.body.save === true && c.body.set_num === "MOC-238731").length, 0);
+  check("photo55: lookup miss leaves the photo empty", sandbox.INVENTORIES["MOC-238731"].set_img_url, undefined);
+  check("photo55: miss message is plain", sandbox.mocPhotoErrorText({ data: { ok: false, error: "moc_not_found", message: "No photo found for that MOC — Rebrickable has no main photo for it yet." } }, null).includes("No photo found"), true);
+  // The row's Find photo button retries that one build — and this time
+  // the lookup answers.
+  invokeHandler = mocPhotoMock;
+  sandbox.renderSets();
+  const mocRow238 = $("customBuildList").children.find((li) => li.dataset.key === "MOC-238731");
+  const photoBtn238 = mocRow238.children[0].children.find((c) => c.className === "instr-btn" && c.textContent === "Find photo");
+  check("photo55: missed build still shows Find photo", !!photoBtn238, true);
+  photoBtn238.listeners.click[0]({ stopPropagation() {} });
+  await sleep(50);
+  check("photo55: button retry photographed the Fire Dragon", sandbox.INVENTORIES["MOC-238731"].set_img_url, "https://cdn.rebrickable.com/media/mocs/moc-238731.jpg");
+  // Joseph's second demand: the custom MOC list is saved to Supabase
+  // like every other set. The v3.50 import above already proved it —
+  // the MOC's user_sets row and its parts went up with the same calls
+  // as a regular set, and the startup refresh creates a cloud row for
+  // any local-only set (its counts upload on open).
+  check("photo55: MOC import upserted its user_sets row", dbCalls.some((c) => c.table === "user_sets" && c.op === "upsert" && c.rows && c.rows.set_num === "MOC-264975"), true);
+  check("photo55: MOC import upserted its set_parts rows", dbCalls.some((c) => c.table === "set_parts" && c.op === "upsert" && Array.isArray(c.rows) && c.rows.some((r) => r.user_set_id === "us-MOC-264975")), true);
 
   invokeHandler = null;
 

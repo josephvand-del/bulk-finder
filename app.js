@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '3.53';
+var APP_VERSION = '3.55';
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -3920,6 +3920,124 @@ async function renameCustomBuild(s, next) {
   if (activeSetKey === s.key) renderSetView();
 }
 
+/* ---------- Custom builds: MOC photos (v3.55) ----------
+ * A MOC has no set photo: the CSV import carries no image, and the
+ * app can't ask Rebrickable for one (no MOC API, no scraping). The
+ * lookup-moc-photo function fills it in — by default from
+ * Rebrickable's own public image CDN (cdn.rebrickable.com/media/mocs/
+ * moc-<number>.jpg, the same server the app already hotlinks for
+ * regular set photos; the function only HEAD-checks that the photo
+ * exists). No key, no search engine. Switching to Google's official
+ * image-search API is one env var on the function (PHOTO_PROVIDER=
+ * google + GOOGLE_API_KEY + GOOGLE_CX secrets) — the app never
+ * changes, and Google also returns the set name from the page title.
+ *
+ * Two calls per photo, both through the function: a lookup (nothing
+ * saved, so a wrong result costs nothing) and then a save, which
+ * writes set_inventories.set_img_url. The photo is deterministic —
+ * it is that MOC number's own main photo — so there is no preview
+ * step: the app saves it straight away and the thumbnail appears.
+ *
+ * The backfill runs itself: every time the sidebar renders, any
+ * custom build still missing a photo gets one, once per session.
+ * A MOC imported later is picked up the same way (its import ends in
+ * renderSets). The per-row Find photo button is the manual retry for
+ * one that came back empty. */
+var mocPhotoAttempted = {}; // set_num -> tried this session, found or not
+var mocPhotoBackfillRunning = false;
+
+var MOC_PHOTO_NO_RETRY = { bad_set_num: 1, moc_not_found: 1, google_not_configured: 1, bad_provider: 1, not_cached: 1, bad_image_url: 1, unauthorized: 1 };
+async function invokeMocPhoto(body, onRetry) {
+  var lastRes = null;
+  for (var attempt = 0; attempt < 2; attempt++) {
+    var res;
+    try {
+      res = await sb.functions.invoke('lookup-moc-photo', { body: body });
+    } catch (e) {
+      if (attempt === 0) { if (onRetry) onRetry(); continue; }
+      throw e;
+    }
+    lastRes = res;
+    var payload = (res && res.data) || null;
+    if (payload && payload.ok) return res;
+    var errBody = await readFnError(res);
+    if (res) res._fnErr = errBody;
+    var code = (payload && payload.error) || (errBody && errBody.error) || null;
+    if (code && MOC_PHOTO_NO_RETRY[code]) return res;
+    if (attempt === 0) { if (onRetry) onRetry(); continue; }
+    return res;
+  }
+  return lastRes;
+}
+
+function mocPhotoErrorText(res, errBody) {
+  var payload = (res && res.data) || null;
+  var ctx = (res && res.error && res.error.context) || null;
+  var body = errBody || (res && res._fnErr) || payload || ctx;
+  if (body && body.message) return body.message;
+  var code = body && body.error;
+  if (code === 'moc_not_found') return 'No photo found for that MOC — Rebrickable has no main photo for it yet.';
+  if (code === 'google_not_configured') return 'Google photo lookup isn\'t set up yet — add GOOGLE_API_KEY and GOOGLE_CX in Supabase secrets, then redeploy the function.';
+  if (code === 'not_cached') return 'That MOC isn\'t in the shared cache yet — re-import its CSV, then try again.';
+  if (code === 'bad_set_num') return 'That isn\'t a MOC number — it looks like MOC-264975.';
+  if (res && res.error && res.error.message) return res.error.message;
+  return 'Photo lookup failed — try again.';
+}
+
+// Look a MOC's photo up and save it as the set image. Returns true
+// when a photo was saved. One attempt per set per session — the
+// backfill must not spin on a MOC with no photo.
+async function fetchMocPhoto(setNum) {
+  if (!sb || !user) return false;
+  if (mocPhotoAttempted[setNum]) return false;
+  mocPhotoAttempted[setNum] = true;
+  var res;
+  try {
+    res = await invokeMocPhoto({ set_num: setNum });
+  } catch (e) {
+    return false;
+  }
+  var payload = (res && res.data) || null;
+  if (!payload || !payload.ok || !payload.imageUrl) return false;
+  var saveRes;
+  try {
+    saveRes = await invokeMocPhoto({ set_num: setNum, image_url: payload.imageUrl, save: true });
+  } catch (e) {
+    return false;
+  }
+  var saved = (saveRes && saveRes.data) || null;
+  if (!saved || !saved.ok) return false;
+  var inv = getInventory(setNum);
+  if (inv) inv.set_img_url = payload.imageUrl;
+  renderSets();
+  return true;
+}
+
+// Auto-backfill: every custom build still missing a photo gets one,
+// in order, one attempt each. Runs from renderSets (guarded, so the
+// many renders per session cost nothing once every build is tried).
+async function backfillMocPhotos() {
+  if (!sb || !user || mocPhotoBackfillRunning) return;
+  var missing = sets.filter(function (s) {
+    return isCustomBuild(s) && !setImageUrl(s) && !mocPhotoAttempted[s.set_num];
+  });
+  if (!missing.length) return;
+  mocPhotoBackfillRunning = true;
+  var msg = $('customPhotoMsg');
+  function say(t) { if (msg) { msg.hidden = false; msg.textContent = t; } }
+  say('Adding photos to ' + missing.length + ' custom build' + (missing.length === 1 ? '' : 's') + '…');
+  var done = 0, failed = [];
+  for (var i = 0; i < missing.length; i++) {
+    var ok = false;
+    try { ok = await fetchMocPhoto(missing[i].set_num); } catch (e) { ok = false; }
+    if (ok) done++; else failed.push(missing[i].set_num);
+  }
+  mocPhotoBackfillRunning = false;
+  if (failed.length === 0) say('Photos added to ' + done + ' custom build' + (done === 1 ? '' : 's') + '.');
+  else say('Photos added to ' + done + ' of ' + missing.length + ' — no photo found for ' + failed.join(', ') + '.');
+  renderSets();
+}
+
 // One sidebar row, shared by My sets and Custom builds. Custom rows
 // have no drag grip (the reorder code only knows the My sets list) and
 // no Instructions button (MOCs have no in-app booklets); their title is
@@ -3963,6 +4081,21 @@ function buildSetRow(s, isCustom) {
       openInstructions(s.set_num, s.set_name);
     });
     text.appendChild(instrBtn);
+  }
+  if (isCustom && !setImageUrl(s)) {
+    // v3.55: manual retry for a custom build the auto-backfill
+    // couldn't photograph (its first attempt already ran and found
+    // nothing, so clear it — a tap retries). Builds with a photo
+    // show the thumbnail instead; there is nothing to retry.
+    var photoBtn = el('button', 'instr-btn', 'Find photo');
+    photoBtn.type = 'button';
+    photoBtn.setAttribute('aria-label', 'Find a photo for ' + (s.set_name || s.set_num));
+    photoBtn.addEventListener('click', function (e) {
+      e.stopPropagation(); // don't also open the set
+      delete mocPhotoAttempted[s.set_num];
+      fetchMocPhoto(s.set_num);
+    });
+    text.appendChild(photoBtn);
   }
   li.appendChild(text);
   var imgUrl = setImageUrl(s);
@@ -4020,6 +4153,9 @@ function renderSets() {
   customs.forEach(function (s) { if (customList) customList.appendChild(buildSetRow(s, true)); });
   renderSetPicker();
   renderBulkLists();
+  // v3.55: the photo backfill runs itself from here — any custom
+  // build still missing a photo gets one, once per session.
+  backfillMocPhotos().catch(function () {});
 }
 
 /* ---------- Set picker: checkboxes + Select all in the filters row ---------- */
