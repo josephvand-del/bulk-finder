@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '3.57';
+var APP_VERSION = '3.58';
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -7208,7 +7208,14 @@ function hideOrderModal() { if (orderModal) orderModal.hidden = true; }
 function downloadRemainingBsx() {
   try {
     var name = remainingFileName('bsx');
-    var blob = new Blob([lastRemainingBsx], { type: 'application/xml' });
+    // No MIME type on purpose (v3.58): the .bsx content IS XML, but
+    // labelling the Blob 'application/xml' made Android save the file
+    // as .xml instead of .bsx — Joseph hit it live 2026-11-30, and
+    // BrickLink's file picker then rejects it as "not supported".
+    // With no type, Android keeps the .bsx name from the download
+    // attribute (the .xml download keeps 'text/xml': its extension
+    // already matches, so it was never renamed).
+    var blob = new Blob([lastRemainingBsx]);
     var url = URL.createObjectURL(blob);
     var a = document.createElement('a');
     a.href = url;

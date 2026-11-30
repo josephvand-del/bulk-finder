@@ -44,6 +44,8 @@ class StubEl {
   // like the real DOM (v3.52: the drag tests drive the real
   // dragMoveTo, which relies on this).
   appendChild(n) { const i = this.children.indexOf(n); if (i >= 0) this.children.splice(i, 1); this.children.push(n); return n; }
+  removeChild(n) { const i = this.children.indexOf(n); if (i >= 0) this.children.splice(i, 1); return n; }
+  click() { this._clicked = true; }
   insertBefore(n, ref) { const i = this.children.indexOf(n); if (i >= 0) this.children.splice(i, 1); const j = ref ? this.children.indexOf(ref) : -1; if (j >= 0) this.children.splice(j, 0, n); else this.children.push(n); return n; }
   addEventListener(t, fn) { (this.listeners[t] = this.listeners[t] || []).push(fn); }
   setAttribute(k, v) { this.attributes[k] = v; }
@@ -2316,6 +2318,36 @@ async function main() {
   check("order57: one chunk shows the full list", sandbox.orderSummaryEl.textContent.includes(full57.lines + " lines"), true);
   sandbox.hideOrderModal();
 
+  // --- v3.58: the .bsx download must not carry an XML MIME type
+  // (Joseph, live 2026-11-30: tapping "Download .bsx" saved an .xml
+  // file on his Android — the Blob was labelled 'application/xml',
+  // so Android renamed it to .xml and BrickLink's file picker
+  // rejected it as "not supported"). A Blob with no type keeps the
+  // .bsx name from the download attribute; the content is still the
+  // BrickStoreXML the picker accepts. The harness has no Blob or
+  // URL, so stub both here (URL stays stubbed: app.js never does
+  // `new URL(`, only createObjectURL/revokeObjectURL).
+  let blob58 = null, anchor58 = null;
+  const realBlob58 = sandbox.Blob;
+  const realCreate58 = doc.createElement.bind(doc);
+  sandbox.Blob = function (parts, opts) { blob58 = { parts: parts, type: (opts && opts.type) || "" }; };
+  sandbox.URL = { createObjectURL: function () { return "blob:stub58"; }, revokeObjectURL: function () {} };
+  doc.createElement = function (tag) { const el = realCreate58(tag); if (tag === "a") anchor58 = el; return el; };
+  sandbox.setSelected(["8961-1"]);
+  sandbox.renderSetView();
+  const orderBtn58 = setView.children.find((c) => c.textContent === "Order remaining");
+  orderBtn58.listeners.click[0]();
+  anchor58 = null;
+  sandbox.downloadRemainingBsx();
+  check("order58: .bsx Blob carries no MIME type", blob58 && blob58.type, "");
+  check("order58: .bsx Blob holds the BrickStoreXML", blob58 && blob58.parts[0].startsWith("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<BrickStoreXML>"), true);
+  check("order58: download filename ends in .bsx", anchor58 && anchor58.download.endsWith(".bsx"), true);
+  check("order58: download filename is the remaining file", anchor58 && anchor58.download, "bulk-finder-remaining-8961-1.bsx");
+  check("order58: the anchor was clicked", anchor58 && anchor58._clicked, true);
+  check("order58: download reports success", sandbox.orderStatusEl.textContent.includes("Downloaded bulk-finder-remaining-8961-1.bsx"), true);
+  sandbox.Blob = realBlob58; doc.createElement = realCreate58;
+  sandbox.hideOrderModal();
+
   // --- v3.33: optimizer — pieces covered, newest by year, price off.
   // Bulk: 3001 Black x6, 3747 Dark Grey x2, 30385 Trans-Blue x1,
   // 6141 White x2. 8961-1 covers 11 pieces in 4 lots (6141 is an
@@ -3108,7 +3140,7 @@ async function main() {
   // v3.50: the sidebar footer shows the app version under Change
   // password, reading the same constant the header carries.
   check("version49: footer shows the app version", $("appVersion").textContent, "v" + sandbox.APP_VERSION);
-  check("version57: app version is 3.57", sandbox.APP_VERSION, "3.57");
+  check("version58: app version is 3.58", sandbox.APP_VERSION, "3.58");
   // Escape closes it the same way as X: back() first, hidden on popstate.
   const escBacksBefore = hist37.filter((c) => c[0] === "back").length;
   sandbox.document.listeners.keydown[0]({ key: "Escape" });
