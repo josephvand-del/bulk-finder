@@ -2226,6 +2226,44 @@ async function main() {
   sandbox.hideOrderModal();
   check("order: modal closes", sandbox.orderModal.hidden, true);
 
+  // --- v3.56: Order remaining modal scrolls (Joseph, live 2026-11-30:
+  // the centred box ran past the fold on a long skipped list and the
+  // downloads were unreachable — no scroll at all). Same shape as the
+  // optimizer apply popup: the box caps at the viewport, the middle
+  // scrolls, the download buttons stay put. The skipped list is a
+  // collapsed <details> with the count in the summary, so sixty
+  // unmapped lots no longer bury the buttons.
+  sandbox.setSelected(["8961-1"]);
+  sandbox.renderSetView();
+  const orderBtn56 = setView.children.find((c) => c.textContent === "Order remaining");
+  orderBtn56.listeners.click[0]();
+  const orderBox56 = sandbox.orderModal.children[0];
+  const orderScroll56 = orderBox56.children.find((c) => c.className.includes("order-scroll"));
+  check("order56: middle is the scrolling element", !!orderScroll56, true);
+  check("order56: summary, skipped, XML and status live inside the scroll", [orderScroll56.children.indexOf(sandbox.orderSummaryEl) >= 0, orderScroll56.children.indexOf(sandbox.orderSkippedEl) >= 0, orderScroll56.children.indexOf(sandbox.orderXmlText) >= 0, orderScroll56.children.indexOf(sandbox.orderStatusEl) >= 0], [true, true, true, true]);
+  const orderRow56 = orderBox56.children.find((c) => c.className.includes("confirm-buttons"));
+  check("order56: button row is outside the scroll, under it", [!!orderRow56, orderRow56.children.indexOf(sandbox.orderBsxBtn) >= 0, orderRow56.children.indexOf(sandbox.orderXmlBtn) >= 0, orderRow56.children.indexOf(sandbox.orderCopyBtn) >= 0], [true, true, true, true]);
+  check("order56: skipped list is a collapsed details", sandbox.orderSkippedEl.tagName, "DETAILS");
+  check("order56: summary names the skipped count", sandbox.orderSkippedSummary.textContent.includes("2 lots"), true);
+  check("order56: full skipped list is inside the details", sandbox.orderSkippedList.textContent.includes("85418") && sandbox.orderSkippedList.textContent.includes("2634"), true);
+  check("order56: modal still holds the .bsx too", sandbox.lastRemainingBsx.includes("<BrickStoreXML>"), true);
+  // Helpers, at Joseph's scale: sixty skipped lots.
+  const fakeSkipped = [];
+  for (let i = 0; i < 60; i++) fakeSkipped.push({ part: "3024", colour: "Dark Tan", qty: 1, reason: "no BrickLink colour id for this colour" });
+  check("order56: summary counts sixty lots", sandbox.skippedSummaryText(fakeSkipped).includes("60 lots"), true);
+  check("order56: empty skipped list is the any-colour note", sandbox.skippedSummaryText([]), "Any-colour lots are ordered in the colour pictured.");
+  // The empty case in the modal: nothing selected, details hidden,
+  // the any-colour note moves into the summary paragraph.
+  const selSave56 = sandbox.selectedKeys.slice();
+  sandbox.selectedKeys = [];
+  sandbox.showOrderModal();
+  check("order56: empty case hides the details", sandbox.orderSkippedEl.hidden, true);
+  check("order56: empty case keeps the any-colour note", sandbox.orderSummaryEl.textContent.includes("Any-colour lots are ordered in the colour pictured."), true);
+  check("order56: empty case says nothing is left", sandbox.orderSummaryEl.textContent.includes("Nothing left to order"), true);
+  sandbox.selectedKeys = selSave56;
+  sandbox.hideOrderModal();
+  check("order56: modal closes again", sandbox.orderModal.hidden, true);
+
   // --- v3.33: optimizer — pieces covered, newest by year, price off.
   // Bulk: 3001 Black x6, 3747 Dark Grey x2, 30385 Trans-Blue x1,
   // 6141 White x2. 8961-1 covers 11 pieces in 4 lots (6141 is an
@@ -3018,7 +3056,7 @@ async function main() {
   // v3.50: the sidebar footer shows the app version under Change
   // password, reading the same constant the header carries.
   check("version49: footer shows the app version", $("appVersion").textContent, "v" + sandbox.APP_VERSION);
-  check("version55: app version is 3.55", sandbox.APP_VERSION, "3.55");
+  check("version56: app version is 3.56", sandbox.APP_VERSION, "3.56");
   // Escape closes it the same way as X: back() first, hidden on popstate.
   const escBacksBefore = hist37.filter((c) => c[0] === "back").length;
   sandbox.document.listeners.keydown[0]({ key: "Escape" });

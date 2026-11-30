@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '3.55';
+var APP_VERSION = '3.56';
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -6994,6 +6994,7 @@ function remainingBsx() {
 }
 
 var orderModal = null, orderXmlText = null, orderStatusEl = null, orderSummaryEl = null, orderSkippedEl = null;
+var orderScrollEl = null, orderSkippedSummary = null, orderSkippedList = null;
 var orderBsxBtn = null, orderXmlBtn = null, orderCopyBtn = null;
 var lastRemainingXml = '';
 var lastRemainingBsx = '';
@@ -7007,20 +7008,33 @@ function ensureOrderModal() {
   var title = document.createElement('h3');
   title.textContent = 'Order remaining';
   box.appendChild(title);
+  // v3.56 — the middle scrolls and the buttons stay put: the box
+  // caps at the viewport height (like the optimizer apply popup),
+  // so a long skipped list can no longer push the downloads below
+  // the fold on a phone with no way to scroll to them. The skipped
+  // list is a collapsed <details> with the count in the summary —
+  // sixty unmapped lots no longer bury the buttons.
+  orderScrollEl = document.createElement('div');
+  orderScrollEl.className = 'order-scroll';
   orderSummaryEl = document.createElement('p');
-  box.appendChild(orderSummaryEl);
-  orderSkippedEl = document.createElement('p');
-  orderSkippedEl.className = 'muted small';
-  box.appendChild(orderSkippedEl);
+  orderScrollEl.appendChild(orderSummaryEl);
+  orderSkippedEl = document.createElement('details');
+  orderSkippedEl.className = 'muted small order-skipped';
+  orderSkippedSummary = document.createElement('summary');
+  orderSkippedEl.appendChild(orderSkippedSummary);
+  orderSkippedList = document.createElement('div');
+  orderSkippedEl.appendChild(orderSkippedList);
+  orderScrollEl.appendChild(orderSkippedEl);
   orderXmlText = document.createElement('textarea');
   orderXmlText.className = 'order-xml';
   orderXmlText.readOnly = true;
   orderXmlText.rows = 10;
   orderXmlText.addEventListener('click', function () { if (orderXmlText.select) orderXmlText.select(); });
-  box.appendChild(orderXmlText);
+  orderScrollEl.appendChild(orderXmlText);
   orderStatusEl = document.createElement('p');
   orderStatusEl.className = 'auth-msg';
-  box.appendChild(orderStatusEl);
+  orderScrollEl.appendChild(orderStatusEl);
+  box.appendChild(orderScrollEl);
   var row = document.createElement('div');
   row.className = 'confirm-buttons';
   // Each export is labelled with where it goes (v3.34): the .bsx is
@@ -7054,6 +7068,17 @@ function ensureOrderModal() {
   orderModal = overlay;
   return overlay;
 }
+// The skipped-lots lines for the Order remaining modal (v3.56): the
+// count is the summary of a collapsed <details>, the full list lives
+// inside it. The empty case is the any-colour note, shown in the
+// summary paragraph instead (the details stays hidden).
+function skippedSummaryText(skipped) {
+  if (!skipped.length) return 'Any-colour lots are ordered in the colour pictured.';
+  return 'Not in the file (' + skipped.length + ' lot' + (skipped.length === 1 ? '' : 's') + ') — tap to see which';
+}
+function skippedListText(skipped) {
+  return skipped.map(function (s) { return s.part + ' ' + s.colour + ' ×' + s.qty + ' (' + s.reason + ')'; }).join('; ') + '. Any-colour lots are ordered in the colour pictured.';
+}
 function showOrderModal() {
   var m = ensureOrderModal();
   var r = remainingXml();
@@ -7063,9 +7088,14 @@ function showOrderModal() {
   orderSummaryEl.textContent = r.lines
     ? r.lines + ' lines · ' + r.pieces + ' pieces · condition new — .bsx goes in BrickLink’s file picker; XML goes in BrickLink’s “Upload BrickLink XML format” tab (or import the .xml into Rebrickable).'
     : 'Nothing left to order — every lot in this view is complete.';
-  orderSkippedEl.textContent = r.skipped.length
-    ? 'Not in the file (' + r.skipped.length + ' lot' + (r.skipped.length === 1 ? '' : 's') + '): ' + r.skipped.map(function (s) { return s.part + ' ' + s.colour + ' ×' + s.qty + ' (' + s.reason + ')'; }).join('; ') + '. Any-colour lots are ordered in the colour pictured.'
-    : 'Any-colour lots are ordered in the colour pictured.';
+  if (r.skipped.length) {
+    orderSkippedEl.hidden = false;
+    orderSkippedSummary.textContent = skippedSummaryText(r.skipped);
+    orderSkippedList.textContent = skippedListText(r.skipped);
+  } else {
+    orderSkippedEl.hidden = true;
+    orderSummaryEl.textContent += ' ' + skippedSummaryText(r.skipped);
+  }
   orderStatusEl.textContent = '';
   m.hidden = false;
 }
