@@ -800,10 +800,14 @@ async function main() {
   const deadPhoto = deadCard.children.find((n) => n.className === "photo");
   const deadImg = deadPhoto.children[0];
   check("photo: no fallback while the image loads", deadPhoto.children.some((n) => n.className === "photo-fallback"), false);
-  deadImg.listeners.error[0](); // primary (Peeron) dead: tries the BrickLink fallback
-  check("photo: dead image tries the BrickLink fallback", deadImg.src, 'https://img.bricklink.com/ItemImage/PN/0/8961stk01.png');
+  // v3.53 — the card leads with BrickLink's photo now (the Peeron
+  // photo is plain http, blocked as mixed content, so it was dead on
+  // arrival): the first error tries the stored photo next.
+  check("photo: card leads with the BrickLink photo", deadImg.src, 'https://img.bricklink.com/ItemImage/PN/0/8961stk01.png');
+  deadImg.listeners.error[0](); // BrickLink dead: tries the stored photo
+  check("photo: dead image tries the stored photo next", deadImg.src, 'http://media.peeron.com/pics/inv/custpics/thumbs/85418.1246725805.jpg');
   check("photo: no part-number text while the fallback loads", deadPhoto.children.some((n) => n.className === "photo-fallback"), false);
-  deadImg.listeners.error[0](); // fallback dead too: hides + shows the part number
+  deadImg.listeners.error[0](); // stored dead too: hides + shows the part number
   check("photo: dead image hides", deadImg.style.display, "none");
   check("photo: fallback shows the part number", deadPhoto.children.some((n) => n.className === "photo-fallback" && n.textContent === "Part 85418"), true);
   check("layout: photo fallback styled", css.includes(".photo-fallback"), true);
@@ -1976,7 +1980,8 @@ async function main() {
 
   // v3.44 — Group like parts: one run per piece type, smallest to
   // largest inside each run, runs smallest to largest by their
-  // smallest piece.
+  // average piece (v3.53: the smallest-piece key tied at volume 1
+  // in a merged view and fell back to the type name).
   const prevSort44 = sandbox.viewSort;
   const prevStatus44 = sandbox.statusFilter, prevColour44 = sandbox.colourFilter, prevType44 = sandbox.typeFilter;
   sandbox.statusFilter = "needed"; sandbox.colourFilter = "all"; sandbox.typeFilter = "all";
@@ -1989,8 +1994,16 @@ async function main() {
   check("group: more than one type run (the test discriminates)", gRuns.length >= 3, true);
   check("group: no type reappears after another type", gRuns.length, new Set(gRuns.map((r) => r.cat)).size);
   check("group: smallest to largest inside each run", gRuns.every((r) => r.vols.every((v, i) => i === 0 || v >= r.vols[i - 1])), true);
-  const gFirsts = gRuns.map((r) => r.vols[0]);
-  check("group: runs smallest to largest", gFirsts.every((v, i) => i === 0 || v >= gFirsts[i - 1]), true);
+  // v3.53 — the runs are ordered by their AVERAGE piece volume, not
+  // their smallest piece: in a merged view nearly every type holds a
+  // 1×1 piece, so smallest-piece ordering tied at volume 1 and fell
+  // back to the type name, and the small Technic pieces sat near the
+  // bottom instead of the top. Recompute each run's volumes with
+  // cardVolume (the sort's own measure) and check the averages rise.
+  const gRunsByCard = [];
+  grouped.forEach((it) => { const c = sandbox.displayCat(it); if (!gRunsByCard.length || gRunsByCard[gRunsByCard.length - 1].cat !== c) gRunsByCard.push({ cat: c, vols: [] }); gRunsByCard[gRunsByCard.length - 1].vols.push(sandbox.cardVolume(it)); });
+  const gAvgs = gRunsByCard.map((r) => r.vols.reduce((a, b) => a + b, 0) / r.vols.length);
+  check("group: runs smallest to largest by average piece volume", gAvgs.every((v, i) => i === 0 || v >= gAvgs[i - 1] - 1e-9), true);
 
   // v3.44 — price sort audit: with an empty cache the sort is just
   // volume order, because nothing in the set view ever loaded prices.
@@ -2997,12 +3010,15 @@ async function main() {
     ["Rock 1 x 1 Crystal 5 Point · Trans-Blue", "1 of 2 from bulk"],
   ]);
   // v3.49: each apply row shows the piece photo, so Joseph knows
-  // what he's adding — the lot's element image, in the right colour.
-  check("photo49: apply rows show the piece photo first", applyRows().map((r) => { const img = r.children.find((c) => c.tagName === "IMG"); return img && img.src; }), ["https://example.test/300126.jpg", "https://example.test/4541538.jpg"]);
+  // what he's adding — the colour-true photo (primaryImg), not the
+  // lot's stored image. (v3.53: the fixture lots' stored images are
+  // synthetic example.test URLs, so the rows lead with BrickLink's
+  // photo of the same part in the same colour.)
+  check("photo49: apply rows show the piece photo first", applyRows().map((r) => { const img = r.children.find((c) => c.tagName === "IMG"); return img && img.src; }), ["https://img.bricklink.com/ItemImage/PN/11/3001.png", "https://img.bricklink.com/ItemImage/PN/14/52.png"]);
   // v3.50: the sidebar footer shows the app version under Change
   // password, reading the same constant the header carries.
   check("version49: footer shows the app version", $("appVersion").textContent, "v" + sandbox.APP_VERSION);
-  check("version52: app version is 3.52", sandbox.APP_VERSION, "3.52");
+  check("version53: app version is 3.53", sandbox.APP_VERSION, "3.53");
   // Escape closes it the same way as X: back() first, hidden on popstate.
   const escBacksBefore = hist37.filter((c) => c[0] === "back").length;
   sandbox.document.listeners.keydown[0]({ key: "Escape" });
@@ -3456,6 +3472,68 @@ async function main() {
   sandbox.viewSort = "needAsc";
   check("sort52: need least first", sandbox.sortViewList(needItems).map((i) => i.qty), [2, 5, 10]);
   sandbox.viewSort = "volAsc";
+
+  // --- v3.53: MOC photos show the right colour, and Group like parts
+  // orders groups by their average piece.
+  // Photo audit (Joseph, Nov 29): the AT-TE's red 54200 slope showed
+  // a black slope, the lime 15571 a black one, the dark-grey 15573 a
+  // light-grey one. The import stored Rebrickable's part photo — one
+  // colour per part — because a MOC CSV has no element ids. The card
+  // now leads with BrickLink's photo of the same part in the same
+  // colour, for lots already uploaded as well as future imports.
+  const mocRed = { setKey: 'MOC-264975', cat: 'Sloped Bricks', colour: 'Red', dim: '1 × 1 studs', qty: 14, id: '54200-54200-Bright_Red', img: 'https://cdn.rebrickable.com/media/parts/photos/54200.jpg', name: 'Slope 30 1 x 1 x 2/3' };
+  check("photo53: MOC red slope leads with BrickLink red", sandbox.primaryImg(mocRed), 'https://img.bricklink.com/ItemImage/PN/5/54200.png');
+  check("photo53: MOC candidates are BrickLink then stored", sandbox.photoCandidates(mocRed), ['https://img.bricklink.com/ItemImage/PN/5/54200.png', 'https://cdn.rebrickable.com/media/parts/photos/54200.jpg']);
+  const mocLime = { setKey: 'MOC-264975', cat: 'Sloped Bricks', colour: 'Lime Green', dim: '2 × 1 studs', qty: 10, id: '15571-15571-Bright_Yellowish_Green', img: 'https://cdn.rebrickable.com/media/parts/photos/15571.jpg', name: 'Slope 45 2 x 1 Triple' };
+  check("photo53: MOC lime slope leads with BrickLink lime", sandbox.primaryImg(mocLime), 'https://img.bricklink.com/ItemImage/PN/34/15571.png');
+  const mocUnmapped = { setKey: 'MOC-264975', cat: 'Bricks', colour: 'Bright Purple', dim: '1 × 1 studs', qty: 2, id: '3001-3001-Bright_Purple', img: 'https://cdn.rebrickable.com/media/parts/photos/3001.jpg', name: 'Brick 1 x 1' };
+  check("photo53: unmapped colour keeps the stored photo", sandbox.primaryImg(mocUnmapped), 'https://cdn.rebrickable.com/media/parts/photos/3001.jpg');
+  const elemLot = { setKey: '8961-1', cat: 'Bricks', colour: 'Black', dim: '2 × 4 studs', qty: 16, id: '300126-3001-Black', img: 'https://www.lego.com/cdn/product-assets/element.img.lod5photo.192x192/300126.jpg', name: 'Brick 2 x 4' };
+  check("photo53: element photo stays the primary", sandbox.primaryImg(elemLot), elemLot.img);
+  check("photo53: element lot candidates are stored then BrickLink", sandbox.photoCandidates(elemLot), [elemLot.img, 'https://img.bricklink.com/ItemImage/PN/11/3001.png']);
+  check("photo53: fallback resolves a renumbered part", sandbox.fallbackImg({ setKey: '8961-1', cat: 'Bricks', colour: 'Black', id: 'x-59900-Black' }), 'https://img.bricklink.com/ItemImage/PN/11/4589b.png');
+  check("photo53: fallback resolves 6141 to 4073", sandbox.fallbackImg({ setKey: '8961-1', cat: 'Plates', colour: 'White', id: 'x-6141-White' }), 'https://img.bricklink.com/ItemImage/PN/1/4073.png');
+  check("photo53: fallback has no part photo for a rock monster", sandbox.fallbackImg({ setKey: '8961-1', cat: 'Minifig / Accessories', colour: 'Trans-Blue', id: 'x-64786-Transparent_Blue' }), '');
+  // buildCard for the MOC lot: BrickLink photo first, stored photo on
+  // error, part number when both are dead.
+  const mocCard = sandbox.buildCard(mocRed);
+  const mocPhoto = mocCard.children.find((n) => n.className === 'photo');
+  const mocImg = mocPhoto.children[0];
+  check("photo53: MOC card shows the BrickLink photo", mocImg.src, 'https://img.bricklink.com/ItemImage/PN/5/54200.png');
+  mocImg.listeners.error[0]();
+  check("photo53: dead BrickLink photo falls back to the stored photo", mocImg.src, 'https://cdn.rebrickable.com/media/parts/photos/54200.jpg');
+  mocImg.listeners.error[0]();
+  check("photo53: both dead hides the image", mocImg.style.display, 'none');
+  check("photo53: both dead shows Part 54200", mocPhoto.children.some((n) => n.className === 'photo-fallback' && n.textContent === 'Part 54200'), true);
+  // The 3D viewer gets the colour-true photo as its reference.
+  let lastShow53 = null;
+  sandbox.BulkFinder3D = { show(p, c, img, fb) { lastShow53 = [p, c, img, fb]; }, hide() {}, queuePreload(items, cb) { return 0; }, preloadState() { return { running: false, done: 0, total: 0 }; } };
+  sandbox.openViewer(mocRed);
+  check("photo53: viewer reference is the BrickLink photo", lastShow53[2], 'https://img.bricklink.com/ItemImage/PN/5/54200.png');
+  check("photo53: viewer fallback is the stored photo", lastShow53[3], 'https://cdn.rebrickable.com/media/parts/photos/54200.jpg');
+  sandbox.closeViewer();
+  // Group like parts (Joseph, Nov 29): the groups themselves smallest
+  // to largest, smallest pieces at the top of the page — a group whose
+  // smallest piece is 1×1 but whose pieces are mostly big must not
+  // lead, and the small Technic pieces must start the page.
+  sandbox.viewSort = 'groupAsc';
+  const avgItems = [
+    { id: '3001-3001-Black', qty: 1, dim: '1 × 1 studs', colour: 'Black', setKey: 'TEST-1', name: 'Plate 1 x 1', cat: 'Plates', img: '', tier: 1 },
+    { id: '3002-3002-Black', qty: 1, dim: '8 × 16 studs', colour: 'Black', setKey: 'TEST-1', name: 'Plate 8 x 16', cat: 'Plates', img: '', tier: 1 },
+    { id: '3003-3003-Black', qty: 1, dim: '2 × 2 studs', colour: 'Black', setKey: 'TEST-1', name: 'Brick 2 x 2', cat: 'Bricks', img: '', tier: 1 },
+    { id: '3004-3004-Black', qty: 1, dim: '2 × 2 studs', colour: 'Black', setKey: 'TEST-1', name: 'Brick 2 x 2', cat: 'Bricks', img: '', tier: 1 },
+  ];
+  check("group53: a group of big pieces does not lead on one tiny piece", sandbox.sortViewList(avgItems).map((i) => i.cat), ['Bricks', 'Bricks', 'Plates', 'Plates']);
+  const smallItems = [
+    { id: '3001-3001-Black', qty: 1, dim: '1 × 1 studs', colour: 'Black', setKey: 'TEST-1', name: 'Brick 1 x 1', cat: 'Small pieces', img: '', tier: 1 },
+    { id: '3005-3005-Black', qty: 1, dim: '1 × 1 studs', colour: 'Black', setKey: 'TEST-1', name: 'Plate 1 x 1', cat: 'Small pieces', img: '', tier: 1 },
+    { id: '3003-3003-Black', qty: 1, dim: '1 × 1 studs', colour: 'Black', setKey: 'TEST-1', name: 'Brick 1 x 1', cat: 'Bricks', img: '', tier: 1 },
+    { id: '3004-3004-Black', qty: 1, dim: '2 × 4 studs', colour: 'Black', setKey: 'TEST-1', name: 'Brick 2 x 4', cat: 'Bricks', img: '', tier: 1 },
+  ];
+  const smallSorted = sandbox.sortViewList(smallItems);
+  check("group53: small Technic pieces top the page", smallSorted.map((i) => i.cat), ['Small pieces', 'Small pieces', 'Bricks', 'Bricks']);
+  check("group53: smallest first inside the Bricks run", smallSorted.slice(2).map((i) => i.dim), ['1 × 1 studs', '2 × 4 studs']);
+  sandbox.viewSort = 'volAsc';
 
   invokeHandler = null;
 

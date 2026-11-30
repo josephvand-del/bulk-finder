@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '3.52';
+var APP_VERSION = '3.53';
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -2367,16 +2367,30 @@ function sortViewList(list) {
   var arr = list.slice();
   var byKey = function (a, b) { var ka = partKeyOf(a), kb = partKeyOf(b); return ka < kb ? -1 : ka > kb ? 1 : 0; };
   if (viewSort === 'groupAsc') {
-    // Group like parts (v3.44): one run per piece type (the display
-    // category the type filter uses), smallest to largest inside each
-    // run, and the runs themselves smallest to largest by their
-    // smallest piece; equal smallest pieces fall back to the type name.
-    var gmin = {};
-    arr.forEach(function (it) { var c = displayCat(it); var v = cardVolume(it); if (gmin[c] === undefined || v < gmin[c]) gmin[c] = v; });
+    // Group like parts (v3.44, reworked v3.53): one run per piece type
+    // (the display category the type filter uses), smallest to largest
+    // inside each run, and the runs themselves smallest to largest by
+    // the pieces they hold — the group's AVERAGE piece volume, not its
+    // smallest piece. The old smallest-piece key made the order
+    // alphabetical in practice: in a merged view nearly every type
+    // holds a 1×1 piece, so the runs tied at volume 1 and fell back
+    // to the type name, and the small Technic pieces (Small pieces)
+    // sat near the bottom instead of the top of the page. Ties on the
+    // average fall back to the smallest piece, then the type name.
+    var gstat = {};
+    arr.forEach(function (it) {
+      var c = displayCat(it), v = cardVolume(it);
+      var g = gstat[c] || (gstat[c] = { sum: 0, n: 0, min: Infinity });
+      g.sum += v; g.n++;
+      if (v < g.min) g.min = v;
+    });
     arr.sort(function (a, b) {
       var ca = displayCat(a), cb = displayCat(b);
       if (ca !== cb) {
-        var gd = gmin[ca] - gmin[cb];
+        var ga = gstat[ca], gb = gstat[cb];
+        var ad = (ga.sum / ga.n) - (gb.sum / gb.n);
+        if (ad !== 0) return ad;
+        var gd = ga.min - gb.min;
         if (gd !== 0) return gd;
         return ca < cb ? -1 : 1;
       }
@@ -2903,18 +2917,63 @@ function brickLinkColourId(item) {
   return LEGO_TO_BRICKLINK[legoSegOf(item)];
 }
 
+// BrickLink's part number for a Rebrickable design number. Most are
+// the same; the renumbered ones live in REBRICKABLE_TO_BRICKLINK.
+// An object entry with an id is a per-link rule (the 60169 chain is
+// sold per link as 3711); an object entry without one is a minifig
+// (the rock monsters are sold as minifigs, pm002–pm005), which has no
+// part photo — '' there, so the caller falls back to the stored photo.
+function brickLinkPartNum(part) {
+  var entry = REBRICKABLE_TO_BRICKLINK[part];
+  if (typeof entry === 'string') return entry;
+  if (entry && typeof entry === 'object') return entry.id ? entry.id : '';
+  return part;
+}
+
 // The alternate photo for a card whose primary image is dead.
 // Sticker sheets live on BrickLink under the set's sheet number
 // (8960stk01), not the LEGO part number; everything else uses the
 // part number in the lot's colour. Returns '' when there is no
-// alternate to try (unknown colour).
+// alternate to try (unknown colour, or a minifig with no part photo).
 function fallbackImg(item) {
   if (item.cat === 'Stickers') {
     return 'https://img.bricklink.com/ItemImage/PN/0/' + String(item.setKey || '').split('-')[0] + 'stk01.png';
   }
   var bl = brickLinkColourId(item);
   if (bl === undefined) return '';
-  return 'https://img.bricklink.com/ItemImage/PN/' + bl + '/' + partNumOf(item) + '.png';
+  var blPart = brickLinkPartNum(partNumOf(item));
+  if (!blPart) return '';
+  return 'https://img.bricklink.com/ItemImage/PN/' + bl + '/' + blPart + '.png';
+}
+
+// The photo that shows a lot in its own colour (v3.53). A stored
+// image is only colour-true when it is LEGO's element photo — the
+// element is one part in one colour. Everything else is a generic
+// part photo in whatever colour was photographed (the MOC imports
+// stored Rebrickable's part photo, so a red slope showed up black),
+// a dead link, or empty — so for those lots BrickLink's photo of
+// the same part in the same colour is the primary, and the stored
+// photo is the fallback if BrickLink has none (unknown colour) or
+// the image is dead. Lots already uploaded are fixed by this too:
+// the stored photo is never rewritten, just no longer shown first.
+function isElementPhoto(url) {
+  return String(url || '').indexOf('element.img.lod5photo') >= 0;
+}
+function primaryImg(item) {
+  var stored = item.img || '';
+  if (isElementPhoto(stored)) return stored;
+  var bl = fallbackImg(item);
+  return bl || stored;
+}
+// The photo candidates for a lot, colour-true first, then the other
+// source — so a dead BrickLink image still falls back to the stored
+// photo instead of a blank box, and vice versa.
+function photoCandidates(item) {
+  var stored = item.img || '';
+  var bl = fallbackImg(item);
+  var out = [];
+  [primaryImg(item), stored, bl].forEach(function (u) { if (u && out.indexOf(u) < 0) out.push(u); });
+  return out;
 }
 
 // LDraw colour codes for the display colours (from the LDraw library's
@@ -2968,10 +3027,10 @@ function show3DModel(item) {
   var statusEl = $('model3dStatus');
   if (statusEl) statusEl.textContent = 'Loading 3D viewer…';
   // The photo rides along so a part with no 3D model can show its
-  // picture big in the popup instead (v3.21) — primary photo first,
-  // BrickLink's photo of the same part+colour if that one is dead.
-  var photo = item.img || '';
-  var photoFallback = fallbackImg(item);
+  // picture big in the popup instead (v3.21) — the colour-true photo
+  // first (primaryImg), the other source if that one is dead.
+  var photo = primaryImg(item);
+  var photoFallback = (photo === (item.img || '')) ? fallbackImg(item) : (item.img || '');
   // The element id (first field of the item id) rides along too: the
   // print belongs to the element, not the design number (v3.23) — the
   // two 76382 torsos wear different prints, 973pau vs 973pas.
@@ -3402,21 +3461,22 @@ function buildCard(item) {
 
   var photo = el('div', 'photo');
   var img = document.createElement('img');
-  img.src = item.img;
+  // v3.53 — the photo is the colour-true one (primaryImg): a MOC lot
+  // whose stored image is Rebrickable's generic part photo shows
+  // BrickLink's photo of the same part in the same colour instead.
+  // A dead image walks the candidates in order — the other source
+  // next — and only when every candidate is dead shows the part
+  // number in its place (LEGO has no 192x192 photo for some elements
+  // — parts 2456, 43093, 6587, 3749, 48183 — and part 85418's Peeron
+  // photo is a plain-http link the browser blocks as mixed content).
+  var photoUrls = photoCandidates(item);
+  var photoIdx = 0;
+  img.src = photoUrls[0] || '';
   img.alt = ''; // no part names anywhere, photos speak for themselves
   img.loading = 'lazy';
-  // A dead image (LEGO has no 192x192 photo for that element — parts
-  // 2456, 43093, 6587, 3749, 48183 — or a plain-http link the browser
-  // blocks as mixed content, like part 85418's Peeron photo) leaves a
-  // blank white box. Try BrickLink's photo of the same part in the
-  // same colour first; only if that is dead too, show the part number
-  // in its place.
   img.addEventListener('error', function () {
-    if (!img.dataset.fbTried) {
-      img.dataset.fbTried = '1';
-      var fb = fallbackImg(item);
-      if (fb && img.src !== fb) { img.src = fb; return; }
-    }
+    photoIdx++;
+    if (photoIdx < photoUrls.length && img.src !== photoUrls[photoIdx]) { img.src = photoUrls[photoIdx]; return; }
     img.style.display = 'none';
     photo.appendChild(el('div', 'photo-fallback', 'Part ' + partNumOf(item)));
   });
@@ -4975,16 +5035,25 @@ function renderOptApplyRows() {
   rows.forEach(function (r) {
     var row = el('div', 'opt-apply-row');
     // Piece photo (v3.49, Joseph: "so I know what I'm adding and
-    // where") — the lot's element image shows the exact part in the
-    // right colour. A lot with no image gets no img element, and a
-    // broken URL hides itself, like the set thumbnails.
-    if (r.lot && r.lot.img) {
-      var thumb = document.createElement('img');
-      thumb.className = 'opt-apply-thumb';
-      thumb.src = r.lot.img;
-      thumb.alt = '';
-      thumb.addEventListener('error', function () { thumb.style.display = 'none'; });
-      row.appendChild(thumb);
+    // where") — the colour-true photo (primaryImg), not the lot's
+    // stored image: a MOC lot's stored image is Rebrickable's generic
+    // part photo in the wrong colour. A dead candidate tries the other
+    // source before the thumbnail hides itself, like the set thumbnails.
+    if (r.lot) {
+      var applyUrls = photoCandidates(r.lot);
+      if (applyUrls.length) {
+        var thumb = document.createElement('img');
+        thumb.className = 'opt-apply-thumb';
+        var applyIdx = 0;
+        thumb.src = applyUrls[0];
+        thumb.alt = '';
+        thumb.addEventListener('error', function () {
+          applyIdx++;
+          if (applyIdx < applyUrls.length && thumb.src !== applyUrls[applyIdx]) { thumb.src = applyUrls[applyIdx]; return; }
+          thumb.style.display = 'none';
+        });
+        row.appendChild(thumb);
+      }
     }
     var text = el('div', 'set-text');
     text.appendChild(el('div', 'set-name', r.name + ' · ' + r.colour));
