@@ -1,4 +1,4 @@
-/* Bulk Finder v3.61 — multi-set LEGO bulk-hunt tracker.
+/* Bulk Finder v3.62 — multi-set LEGO bulk-hunt tracker.
  *
  * Single-page app, no framework. Static files on GitHub Pages.
  * Backend: Supabase (Postgres + Auth). The app is LOCAL-FIRST:
@@ -22,13 +22,13 @@
  * Row Level Security: a user can only touch their own rows.
  *
  * The version below is the single source of truth for the build
- * number: the header comment, the sidebar-footer label (v3.61)
+ * number: the header comment, the sidebar-footer label (v3.62)
  * and the harness all read it, so they can't drift apart.
  */
 
 'use strict';
 
-var APP_VERSION = '3.61';
+var APP_VERSION = '3.62';
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -559,7 +559,7 @@ async function processOutbox() {
         res = await sb.from('bulk_list_items').delete().eq('list_id', op.list_id).eq('part', op.part).eq('colour', op.colour);
       } else if (op.kind === 'bulkListDelete') {
         res = await sb.from('bulk_list_items').delete().eq('list_id', op.list_id);
-        if (!res.error) res = await sb.from('bulk_lists').delete().eq('id', op.list_id);
+        if (!res.error) res = await sb.from('bulk_lists').delete().eq('id', op.list_id).eq('user_id', user.id);
       } else {
         var rows = op.kind === 'bulk' ? op.rows : [op.row];
         res = await sb.from('set_parts').upsert(rows, { onConflict: 'user_set_id,part_key' });
@@ -601,7 +601,11 @@ function updateSyncStatus() {
 
 /* ---------- Cloud: sets + merge ---------- */
 async function fetchCloudSets() {
-  var res = await sb.from('user_sets').select('*').order('created_at', { ascending: true });
+  if (!sb || !user) return [];
+  // Client-side ownership filter: RLS is the real isolation (see
+  // supabase/migrations/20261210_store_isolation.sql), but the read
+  // must never ask for another account's rows in the first place.
+  var res = await sb.from('user_sets').select('*').eq('user_id', user.id).order('created_at', { ascending: true });
   if (res.error) { console.warn('user_sets fetch failed', res.error); return []; }
   return (res.data || []).map(function (r) {
     return {
@@ -883,11 +887,15 @@ function onRemoteSets() {
 function subscribeLive() {
   if (!sb || !user || liveChannel) return;
   try {
-    liveChannel = sb.channel('bf-live')
+    // The two parent tables carry user_id, so their subscriptions filter
+  // to the caller's rows. The child tables have no user_id column, so
+  // they stay unfiltered here — RLS (exists-policy on the parent) is
+  // what keeps another account's child rows out of the live feed.
+  liveChannel = sb.channel('bf-live')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'set_parts' }, onRemoteParts)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'user_sets' }, onRemoteSets)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'user_sets', filter: 'user_id=eq.' + user.id }, onRemoteSets)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'bulk_list_items' }, onRemoteBulkItems)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'bulk_lists' }, onRemoteBulkLists)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'bulk_lists', filter: 'user_id=eq.' + user.id }, onRemoteBulkLists)
       .subscribe();
   } catch (e) {
     liveChannel = null;
@@ -931,7 +939,9 @@ function deletedBulkLists() { return LS.get('bf:deletedBulkLists', {}); }
 function saveDeletedBulkLists(map) { LS.set('bf:deletedBulkLists', map); }
 
 async function fetchCloudBulkLists() {
-  var res = await sb.from('bulk_lists').select('*').order('created_at', { ascending: true });
+  if (!sb || !user) return [];
+  // Same ownership filter as fetchCloudSets: only this account's lists.
+  var res = await sb.from('bulk_lists').select('*').eq('user_id', user.id).order('created_at', { ascending: true });
   if (res.error) { console.warn('bulk_lists fetch failed', res.error); return []; }
   return res.data || [];
 }
@@ -962,7 +972,7 @@ async function deleteCloudBulkList(cloudListId) {
   try {
     var items = await sb.from('bulk_list_items').delete().eq('list_id', cloudListId);
     if (items.error) return false;
-    var row = await sb.from('bulk_lists').delete().eq('id', cloudListId);
+    var row = await sb.from('bulk_lists').delete().eq('id', cloudListId).eq('user_id', user.id);
     if (row.error) return false;
     return true;
   } catch (e) { return false; }
@@ -1517,12 +1527,21 @@ async function addSeedSet() {
  * away — Joseph is the only person who will ever import it. Stored on this
  * device; tapping import again is a harmless no-op that also sets the flag,
  * so an import done before this version hides the buttons on the next tap. */
+// The seed buttons are Joseph's own migration path (his 8961-1 set +
+// the 340 pieces from his old tracker). A brand-new account — a store
+// demo, a friend — must never see copy about progress it doesn't
+// have, so both buttons only show for his account; everyone else
+// gets the generic first run (Add a set + "No sets yet").
+var SEED_ACCOUNT_EMAIL = 'josephvand@gmail.com';
+function isSeedAccount() {
+  return !!(user && user.email && String(user.email).toLowerCase() === SEED_ACCOUNT_EMAIL);
+}
 function importDoneFlag(setNum) { return LS.get('bf:imported:' + setNum, null) === '1'; }
 function markImported(setNum) { LS.set('bf:imported:' + setNum, '1'); }
 function refreshImportButtons() {
   var done = importDoneFlag('8961-1');
   var wrap = $('importSeedWrap');
-  if (wrap) wrap.style.display = (findSet('8961-1') || done) ? 'none' : '';
+  if (wrap) wrap.style.display = (!isSeedAccount() || findSet('8961-1') || done) ? 'none' : '';
   var btn = $('importBtn');
   if (btn) btn.style.display = done ? 'none' : '';
 }
@@ -3939,7 +3958,7 @@ async function deleteCloudSet(userSetId) {
   try {
     var parts = await sb.from('set_parts').delete().eq('user_set_id', userSetId);
     if (parts.error) return false;
-    var row = await sb.from('user_sets').delete().eq('id', userSetId);
+    var row = await sb.from('user_sets').delete().eq('id', userSetId).eq('user_id', user.id);
     if (row.error) return false;
     return true;
   } catch (e) { return false; }
@@ -4272,7 +4291,7 @@ function renderSets() {
   $('noSetsMsg').hidden = regular.length > 0;
   var noCustom = $('noCustomMsg');
   if (noCustom) noCustom.hidden = customs.length > 0;
-  $('seedBtn').style.display = findSet('8961-1') ? 'none' : '';
+  $('seedBtn').style.display = (!isSeedAccount() || findSet('8961-1')) ? 'none' : '';
   refreshImportButtons();
   regular.forEach(function (s) { list.appendChild(buildSetRow(s, false)); });
   customs.forEach(function (s) { if (customList) customList.appendChild(buildSetRow(s, true)); });
@@ -5491,12 +5510,16 @@ async function invokeGetPrices(body) {
   return lastRes;
 }
 function priceErrorText(code) {
-  if (code === 'no_api_key') return 'Price mode isn\'t set up yet — add the BrickOwl key (BRICKOWL_API_KEY) in the Supabase dashboard (Edge Functions > Secrets), then deploy the get-prices function.';
+  if (code === 'no_api_key') return 'Price mode isn\'t set up yet — add the BrickOwl key (BRICKOWL_API_KEY), or the eBay App ID + Cert ID (EBAY_APP_ID + EBAY_CERT_ID, free from developer.ebay.com), in the Supabase dashboard (Edge Functions > Secrets), then deploy the get-prices function.';
   if (code === 'unauthorized') return 'Log in first — pricing needs an account.';
   if (code === 'bad_request') return 'Something odd was sent for pricing — try again.';
   if (code === 'network') return 'Couldn\'t reach the price service — check your connection and try again.';
   if (code === 'not_deployed') return 'The get-prices function isn\'t deployed yet — deploy it from the Supabase dashboard (Edge Functions > Deploy get-prices).';
   if (code === 'brickowl_key') return 'BrickOwl rejected the key — the BRICKOWL_API_KEY secret in Supabase doesn\'t match a current key from your BrickOwl account. Check it in the dashboard (Edge Functions > Secrets) and try again.';
+  if (code === 'ebay_no_listing') return 'eBay has no listing for these parts right now (its search matches the part number in the listing title).';
+  if (code === 'ebay_key') return 'eBay rejected the App ID — check EBAY_APP_ID and EBAY_CERT_ID in the Supabase dashboard (Edge Functions > Secrets).';
+  if (code === 'ebay_no_cert') return 'The eBay App ID is set but the Cert ID is missing — add EBAY_CERT_ID in the Supabase dashboard (Edge Functions > Secrets).';
+  if (code === 'ebay_busy') return 'eBay is busy right now — wait a minute and try again.';
   if (code === 'no_colour') return 'BrickOwl has no colour match for these parts, so nothing could be priced.';
   if (code === 'no_listing') return 'BrickOwl has no listing for these parts, so nothing could be priced.';
   if (code === 'no_usd') return 'No US store lists these parts new in dollars right now.';
@@ -5513,6 +5536,12 @@ function priceReasonCode(reasons) {
     if (reasons[reason] > bestN) { bestN = reasons[reason]; best = reason; }
   });
   if (!best) return 'unknown';
+  // eBay reasons first: "eBay rejected the App ID" carries a 403 in
+  // some wordings, and the BrickOwl 40x test below would mislabel it.
+  if (/eBay has no listing/.test(best)) return 'ebay_no_listing';
+  if (/eBay rejected/.test(best)) return 'ebay_key';
+  if (/cert is missing/.test(best)) return 'ebay_no_cert';
+  if (/eBay is busy/.test(best)) return 'ebay_busy';
   if (/40[13]/.test(best)) return 'brickowl_key';
   if (/no BrickOwl colour/.test(best)) return 'no_colour';
   if (/no listing/.test(best)) return 'no_listing';

@@ -157,6 +157,7 @@ class MockQuery {
   }
   then(resolve, reject) {
     if (this._delete) { dbCalls.push({ table: this.table, op: "delete", filters: { ...this.filters } }); return Promise.resolve({ data: null, error: mockSb._deleteError || null }).then(resolve, reject); }
+    if (this.table === "user_sets" || this.table === "bulk_lists") dbCalls.push({ table: this.table, op: "select", filters: { ...this.filters } });
     if (this.table === "set_parts") return Promise.resolve({ data: setPartsRows, error: null }).then(resolve, reject);
     if (this.table === "user_sets" && cloudSetRows) return Promise.resolve({ data: cloudSetRows, error: null }).then(resolve, reject);
     if (this.table === "bulk_lists" && cloudBulkListRows) return Promise.resolve({ data: cloudBulkListRows, error: null }).then(resolve, reject);
@@ -281,6 +282,29 @@ async function main() {
   await sandbox.addSeedSet();
   check("seed: sets has 8961-1", sandbox.sets.map((s) => s.key), ["8961-1"]);
   check("seed: 138 lots loaded", sandbox.items.length, 138);
+
+  // v3.62 — the seed buttons are Joseph's migration path only: a
+  // brand-new account sees a generic first run, no copy about his
+  // old progress. (addSeedSet itself is unchanged — the gate is the
+  // buttons' visibility.)
+  sandbox.sets = [];
+  sandbox.saveLocalSets(sandbox.sets);
+  sandbox.user = { id: "u-2", email: "store@example.com" };
+  sandbox.renderSets();
+  check("seed62: seed button hidden for a new account", $("seedBtn").style.display, "none");
+  check("seed62: old-progress button hidden for a new account", $("importSeedWrap").style.display, "none");
+  sandbox.user = { id: "u-1", email: "josephvand@gmail.com" };
+  sandbox.renderSets();
+  check("seed62: seed button shows for Joseph", $("seedBtn").style.display, "");
+  check("seed62: old-progress button shows for Joseph", $("importSeedWrap").style.display, "");
+  sandbox.user = null;
+  sandbox.renderSets();
+  check("seed62: seed button hidden while logged out", $("seedBtn").style.display, "none");
+  check("seed62: old-progress button hidden while logged out", $("importSeedWrap").style.display, "none");
+  sandbox.user = { id: "u-1", email: "josephvand@gmail.com" };
+  await sandbox.addSeedSet();
+  check("seed62: sets has 8961-1 again", sandbox.sets.map((s) => s.key), ["8961-1"]);
+  check("seed62: 138 lots loaded again", sandbox.items.length, 138);
 
   // v3.1 type merges: the dropdown is built from the real app code.
   sandbox.rebuildTypeSelect();
@@ -1365,6 +1389,7 @@ async function main() {
   check("delete: cloud id wiped", sandbox.LS.get("bf:cloudIds", {})["10294-1"], undefined);
   check("delete: set_parts delete ran", dbCalls.filter((c) => c.table === "set_parts" && c.op === "delete" && c.filters && c.filters.user_set_id === "us-10294-1").length, 1);
   check("delete: user_sets delete ran", dbCalls.filter((c) => c.table === "user_sets" && c.op === "delete" && c.filters && c.filters.id === "us-10294-1").length, 1);
+  check("delete62: user_sets delete is scoped to the account", dbCalls.filter((c) => c.table === "user_sets" && c.op === "delete" && c.filters && c.filters.id === "us-10294-1").map((c) => c.filters.user_id), ["u-1"]);
   check("delete: selection falls back off the deleted set", sandbox.selectedKeys.includes("10294-1"), false);
   check("delete: active set falls back", sandbox.activeSetKey, "8961-1");
   mockSb._deleteError = { message: "boom" }; // failed cloud wipe: tombstone
@@ -1748,6 +1773,44 @@ async function main() {
   check("cloud: cloud data still lands on each set", sandbox.sets.map((s) => s.user_set_id), orderBeforeCloud.concat(["75419-1"]).map((k) => cloudIdsByNum[k] || "us-" + k));
   check("cloud: cloud-only set appends at the end", sandbox.sets[sandbox.sets.length - 1].key, "75419-1");
   cloudSetRows = null;
+
+  // v3.62 — store isolation: the cloud pulls filter by the signed-in
+  // account, so a second account can never be served Joseph's rows.
+  // (RLS is the real isolation — see supabase/migrations/
+  // 20261210_store_isolation.sql — this is the belt-and-braces
+  // client-side filter; anonymous queries were verified live to
+  // return empty on all four user tables.)
+  const isoBefore = dbCalls.length;
+  sandbox.user = { id: "u-1", email: "josephvand@gmail.com" };
+  await sandbox.fetchCloudSets();
+  const isoSetCalls = dbCalls.slice(isoBefore).filter((c) => c.table === "user_sets" && c.op === "select");
+  check("iso62: user_sets pull filters by the account", isoSetCalls.map((c) => c.filters && c.filters.user_id), ["u-1"]);
+  const isoBulkBefore = dbCalls.length;
+  await sandbox.fetchCloudBulkLists();
+  const isoBulkCalls = dbCalls.slice(isoBulkBefore).filter((c) => c.table === "bulk_lists" && c.op === "select");
+  check("iso62: bulk_lists pull filters by the account", isoBulkCalls.map((c) => c.filters && c.filters.user_id), ["u-1"]);
+  sandbox.user = null;
+  await sandbox.fetchCloudSets();
+  check("iso62: logged out, no cloud pull at all", dbCalls.slice(isoBefore).filter((c) => c.table === "user_sets" && c.op === "select").length, 1);
+  sandbox.user = { id: "u-1", email: "josephvand@gmail.com" };
+
+  // v3.62 audit follow-ups (G5/G6): parent deletes carry the account
+  // filter, and the live subscriptions filter the two parent tables to
+  // the caller — the child tables have no user_id column, so their
+  // live feed stays unfiltered here and relies on RLS.
+  const isoDelBefore = dbCalls.length;
+  await sandbox.deleteCloudBulkList("blc-x");
+  const isoBulkDel = dbCalls.slice(isoDelBefore).filter((c) => c.table === "bulk_lists" && c.op === "delete");
+  check("iso62: bulk_lists delete filters by the account", isoBulkDel.map((c) => c.filters.user_id), ["u-1"]);
+  sandbox.unsubscribeLive();
+  sandbox.subscribeLive();
+  const liveCh = mockChannels[mockChannels.length - 1];
+  const liveFilter = {};
+  liveCh.handlers.forEach((h) => { liveFilter[h.filter.table] = h.filter.filter || null; });
+  check("iso62: live user_sets subscription filters by the account", liveFilter["user_sets"], "user_id=eq.u-1");
+  check("iso62: live bulk_lists subscription filters by the account", liveFilter["bulk_lists"], "user_id=eq.u-1");
+  check("iso62: live set_parts subscription has no account filter (no column)", liveFilter["set_parts"], null);
+  check("iso62: live bulk_list_items subscription has no account filter (no column)", liveFilter["bulk_list_items"], null);
 
   // --- v3.33: BrickLink colour ids come from the LEGO colour in the
   // lot id, not the display colour (Trans-Green covers two LEGO
@@ -2622,6 +2685,14 @@ async function main() {
   const priceNoKey = await sandbox.fetchSetPrices("10305-1", false);
   check("price: no-key returns the error, no total", [priceNoKey.error, priceNoKey.totalUsd], ["no_api_key", null]);
   check("price: no-key message names the secret", sandbox.priceErrorText("no_api_key").includes("BRICKOWL_API_KEY"), true);
+  // v3.62 — eBay fallback reasons map to eBay errors, not BrickOwl's.
+  check("price62: eBay no-listing maps to its own code", sandbox.priceReasonCode({ "eBay has no listing for this part": 3 }), "ebay_no_listing");
+  check("price62: eBay key rejection maps to its own code", sandbox.priceReasonCode({ "eBay error: eBay rejected the App ID": 2 }), "ebay_key");
+  check("price62: eBay missing cert maps to its own code", sandbox.priceReasonCode({ "eBay App ID is set but the cert is missing — add EBAY_CERT_ID in the Supabase dashboard (Edge Functions > Secrets)": 2 }), "ebay_no_cert");
+  check("price62: eBay busy maps to its own code", sandbox.priceReasonCode({ "eBay is busy — try again in a bit": 2 }), "ebay_busy");
+  check("price62: eBay key message names both secrets", sandbox.priceErrorText("ebay_key").includes("EBAY_CERT_ID"), true);
+  check("price62: no-key message names the eBay option", sandbox.priceErrorText("no_api_key").includes("EBAY_APP_ID"), true);
+  check("price62: BrickOwl 403 still maps to the BrickOwl key", sandbox.priceReasonCode({ "BrickOwl error: BrickOwl answered 403 on /catalog/color_list": 2 }), "brickowl_key");
   // Blind mode prices by part alone: keys are design|any.
   invokeHandler = priceHandler;
   sandbox.localStorage.removeItem("bf:prices");
@@ -3255,7 +3326,7 @@ async function main() {
   // v3.50: the sidebar footer shows the app version under Change
   // password, reading the same constant the header carries.
   check("version49: footer shows the app version", $("appVersion").textContent, "v" + sandbox.APP_VERSION);
-  check("version61: app version is 3.61", sandbox.APP_VERSION, "3.61");
+  check("version62: app version is 3.62", sandbox.APP_VERSION, "3.62");
   // Escape closes it the same way as X: back() first, hidden on popstate.
   const escBacksBefore = hist37.filter((c) => c[0] === "back").length;
   sandbox.document.listeners.keydown[0]({ key: "Escape" });

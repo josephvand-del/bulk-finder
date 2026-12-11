@@ -4,7 +4,11 @@ import {
   boidColour,
   buildBlColourMap,
   cheapestAcrossBoids,
+  cheapestEbayUsd,
   cheapestUsdLot,
+  ebayBasicAuth,
+  ebaySearchQuery,
+  ebayTitleMatchesPart,
   pickBoids,
   priceKey,
 } from "./pricing.ts";
@@ -63,6 +67,28 @@ check("across: all null is null", cheapestAcrossBoids({ a: null, b: null }), nul
 check("key: exact", priceKey("3001", 5, false), "3001|5");
 check("key: blind", priceKey("3001", 5, true), "3001|any");
 check("key: exact and blind differ", priceKey("3001", 5, false) !== priceKey("3001", 5, true), true);
+
+// eBay fallback (v3.62): keyword query, title token match, cheapest USD.
+check("ebay: query is LEGO plus the part number", ebaySearchQuery("3001"), "LEGO 3001");
+check("ebay: title names the part", ebayTitleMatchesPart("LEGO Brick 2x4 3001 Black x10", "3001"), true);
+check("ebay: a longer number is a different part", ebayTitleMatchesPart("LEGO set 30010 Creator", "3001"), false);
+check("ebay: match is case-insensitive", ebayTitleMatchesPart("lego 3001 brick", "3001"), true);
+check("ebay: letter-suffixed ids match as tokens", ebayTitleMatchesPart("LEGO 60475b plate", "60475b"), true);
+check("ebay: empty title never matches", ebayTitleMatchesPart("", "3001"), false);
+check("ebay: empty part never matches", ebayTitleMatchesPart("LEGO Brick 3001", ""), false);
+const EBAY_SUMMARIES = [
+  { title: "LEGO Brick 2x4 3001 Black", price: { value: "0.45", currency: "USD" }, buyingOptions: ["FIXED_PRICE"] },
+  { title: "LEGO Brick 2x4 3001 Red", price: { value: "0.30", currency: "USD" }, buyingOptions: ["FIXED_PRICE"] },
+  { title: "LEGO 30010 Creator set", price: { value: "0.05", currency: "USD" }, buyingOptions: ["FIXED_PRICE"] },
+  { title: "LEGO Brick 2x4 3001 Blue", price: { value: "0.10", currency: "GBP" }, buyingOptions: ["FIXED_PRICE"] },
+  { title: "LEGO Brick 2x4 3001 White", price: { value: "0.20", currency: "USD" }, buyingOptions: ["AUCTION"] },
+  { title: "LEGO Brick 2x4 3001 Tan", price: { value: "bad", currency: "USD" }, buyingOptions: ["FIXED_PRICE"] },
+];
+check("ebay: cheapest USD Buy It Now title match wins", cheapestEbayUsd(EBAY_SUMMARIES, "3001"), 0.3);
+check("ebay: no title match is null", cheapestEbayUsd(EBAY_SUMMARIES, "3002"), null);
+check("ebay: no summaries is null", cheapestEbayUsd([], "3001"), null);
+check("ebay: summaries without buyingOptions still count", cheapestEbayUsd([{ title: "LEGO 3001 brick", price: { value: "0.50", currency: "USD" } }], "3001"), 0.5);
+check("ebay: basic auth is base64 app:cert", ebayBasicAuth("my-app-id", "my-cert"), "Basic " + Buffer.from("my-app-id:my-cert").toString("base64"));
 
 console.log(failures === 0 ? "\nALL PASS" : "\n" + failures + " FAILURES");
 process.exit(failures === 0 ? 0 : 1);

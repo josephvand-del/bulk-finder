@@ -108,3 +108,76 @@ export function cheapestAcrossBoids(
   }
   return best;
 }
+
+// ---- eBay Browse API fallback (v3.62) ----
+// When BrickOwl can't price a part (no key, a rejected key, or no
+// listing), the function falls back to eBay's Browse API — active
+// listings only, fuzzy by design: eBay search is keyword-based, so
+// the match is "the listing title names this part number", not a
+// catalogue lookup. Prices from eBay are real Buy It Now listings
+// in USD, but the colour is NOT verified (the query carries the
+// part number only), so they are an estimate for exact-colour
+// pricing and exact for colour-doesn't-matter pricing.
+// Auth is an OAuth application token (client credentials): the
+// App ID alone is not enough — the token exchange needs the
+// Cert ID too (both from one free eBay developer keyset).
+
+export interface EbaySummary {
+  title?: string;
+  price?: { value?: string | number; currency?: string };
+  buyingOptions?: string[];
+  [key: string]: unknown;
+}
+
+// The eBay keyword query for one part: LEGO + the design id.
+export function ebaySearchQuery(designId: string): string {
+  return "LEGO " + String(designId || "").trim();
+}
+
+// Does this listing title name this exact part number? The design
+// id must appear as its own token ("3001" matches "LEGO Brick 2x4
+// 3001 Black", not "LEGO 30010" — a longer number is a different
+// part). Case-insensitive; splits on anything that isn't a letter
+// or digit.
+export function ebayTitleMatchesPart(
+  title: string | undefined | null,
+  designId: string,
+): boolean {
+  const want = String(designId || "").trim().toLowerCase();
+  if (!want) return false;
+  const tokens = String(title || "")
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+  return tokens.includes(want);
+}
+
+// Cheapest USD Buy It Now price across eBay item summaries whose
+// title names the part. Only USD prices count; when a summary
+// carries buyingOptions, FIXED_PRICE must be one of them (the
+// search filter already asks for Buy It Now only — this is the
+// belt-and-braces check on the response). Null when no summary
+// qualifies.
+export function cheapestEbayUsd(
+  summaries: EbaySummary[] | null | undefined,
+  designId: string,
+): number | null {
+  let best: number | null = null;
+  for (const s of summaries || []) {
+    if (!s || !ebayTitleMatchesPart(s.title, designId)) continue;
+    const opts = s.buyingOptions;
+    if (Array.isArray(opts) && !opts.includes("FIXED_PRICE")) continue;
+    const p = s.price;
+    if (!p || p.currency !== "USD") continue;
+    const v = Number(p.value);
+    if (!isFinite(v) || v <= 0) continue;
+    if (best === null || v < best) best = v;
+  }
+  return best;
+}
+
+// HTTP Basic credentials for the eBay token exchange:
+// base64("<App ID>:<Cert ID>"). btoa exists in Deno and in Node.
+export function ebayBasicAuth(appId: string, certId: string): string {
+  return "Basic " + btoa(String(appId) + ":" + String(certId));
+}

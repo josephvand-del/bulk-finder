@@ -32,8 +32,12 @@ const CORS = {
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
+// Version marker: every JSON answer carries it, so a drift check is
+// one invoke (or one look at any response) instead of a dashboard dig.
+const FN_VERSION = "3.62";
+
 function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
+  return new Response(JSON.stringify({ ...(body as Record<string, unknown>), version: FN_VERSION }), {
     status,
     headers: { ...CORS, "Content-Type": "application/json" },
   });
