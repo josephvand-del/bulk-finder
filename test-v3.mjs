@@ -2061,6 +2061,57 @@ async function main() {
   sandbox.viewSort = "volAsc";
   check("sort: turntable and propeller sort after the 2x4, not first", sandbox.sortViewList(sortBigLots).map((l) => l.id), ["614126-6141-Black", "247926-2479-Black", "4490248-2856-Black", "300126-3001-Black"]);
 
+  // v3.64 — equal-area shapes group by footprint (Joseph's Dec 11
+  // screenshot): every card below is area 6, and the scalar-only key
+  // tied them all and fell back to part number, landing the 6×1
+  // curved brick (42022) between the 3×2 sloped brick (3747b) and
+  // the 3×2 wedge plates (43722/43723). The size tuple [area,
+  // longest, shortest] groups every 2×3/3×2 ahead of the 6×1.
+  check("sort64: 3x2 size key", sandbox.cardSizeKey({ id: "x-3747b-White", dim: "3 × 2 studs", colour: "White" }), [6, 3, 2]);
+  check("sort64: 2x3 is the same footprint as 3x2", sandbox.cardSizeKey({ id: "x-3021-White", dim: "2 × 3 studs", colour: "White" }), [6, 3, 2]);
+  check("sort64: 6x1 size key", sandbox.cardSizeKey({ id: "x-42022-White", dim: "6 × 1 studs", colour: "White" }), [6, 6, 1]);
+  check("sort64: bar length keys as a 6x1 footprint", sandbox.cardSizeKey({ id: "x-123-Black", dim: "", name: "Bar 6L", colour: "Black" }), [6, 6, 1]);
+  check("sort64: diameter keys as a square footprint", sandbox.cardSizeKey({ id: "247926-2479-Black", dim: "", name: "Propeller 4 Blade 5 Diameter with Rounded Ends, Open Hub", colour: "Black" }), [5, 5, 5]);
+  const shotLots = [
+    { id: "x-43723-Black", qty: 1, dim: "3 × 2 studs", colour: "Black", name: "Wedge Plate 3 x 2 Left" },
+    { id: "x-42022-White", qty: 2, dim: "6 × 1 studs", colour: "White", name: "Brick Curved 6 x 1" },
+    { id: "x-43722-Black", qty: 1, dim: "3 × 2 studs", colour: "Black", name: "Wedge Plate 3 x 2 Right" },
+    { id: "x-3747b-White", qty: 1, dim: "3 × 2 studs", colour: "White", name: "Brick Sloped Inverted 33 3 x 2" },
+    { id: "x-3021-White", qty: 4, dim: "2 × 3 studs", colour: "White", name: "Plate 2 x 3" },
+    { id: "x-1111-White", qty: 2, dim: "2 × 3 studs", colour: "White", name: "Tile Special 2 x 3 with 2 Clips" },
+  ];
+  sandbox.viewSort = "volAsc";
+  const shotAsc = sandbox.sortViewList(shotLots).map((l) => l.id);
+  check("sort64: screenshot 3x2 cards group ahead of the 6x1", shotAsc, ["x-1111-White", "x-3021-White", "x-3747b-White", "x-43722-Black", "x-43723-Black", "x-42022-White"]);
+  check("sort64: order is input-order independent", sandbox.sortViewList(shotLots.slice().reverse()).map((l) => l.id), shotAsc);
+  sandbox.viewSort = "volDesc";
+  check("sort64: largest to smallest is the exact reverse", sandbox.sortViewList(shotLots).map((l) => l.id), shotAsc.slice().reverse());
+  // General monotonic order over a mixed set: areas rise, and equal
+  // areas run compact footprint first, then longer/thinner.
+  const mixLots = [
+    { id: "x-9008-Black", qty: 1, dim: "2 × 8 studs", colour: "Black", name: "Plate 2 x 8" },
+    { id: "x-9006-Black", qty: 1, dim: "6 × 1 studs", colour: "Black", name: "Brick Curved 6 x 1" },
+    { id: "x-9012-Black", qty: 1, dim: "12 studs long", colour: "Black", name: "Technic Axle 12" },
+    { id: "x-9001-Black", qty: 1, dim: "1 × 1 studs", colour: "Black", name: "Plate 1 x 1" },
+    { id: "x-9016-Black", qty: 1, dim: "4 × 4 studs", colour: "Black", name: "Plate 4 x 4" },
+    { id: "x-9004-Black", qty: 1, dim: "1 × 4 studs", colour: "Black", name: "Plate 1 x 4" },
+    { id: "x-9003-Black", qty: 1, dim: "2 × 3 studs", colour: "Black", name: "Plate 2 x 3" },
+    { id: "x-9002-Black", qty: 1, dim: "1 × 2 studs", colour: "Black", name: "Plate 1 x 2" },
+    { id: "x-9009-Black", qty: 1, dim: "1 × 8 studs", colour: "Black", name: "Plate 1 x 8" },
+    { id: "x-9007-Black", qty: 1, dim: "2 × 2 studs", colour: "Black", name: "Plate 2 x 2" },
+    { id: "x-9010-Black", qty: 1, dim: "2 × 4 studs", colour: "Black", name: "Plate 2 x 4" },
+  ];
+  sandbox.viewSort = "volAsc";
+  const mixSorted = sandbox.sortViewList(mixLots);
+  check("sort64: mixed set orders smallest to largest", mixSorted.map((l) => l.id),
+    ["x-9001-Black", "x-9002-Black", "x-9007-Black", "x-9004-Black", "x-9003-Black", "x-9006-Black", "x-9010-Black", "x-9009-Black", "x-9012-Black", "x-9016-Black", "x-9008-Black"]);
+  check("sort64: size keys are monotonic across the mixed set",
+    mixSorted.every((l, i) => i === 0 || sandbox.compareCardSize(mixSorted[i - 1], l) <= 0), true);
+  sandbox.viewSort = "volDesc";
+  check("sort64: mixed largest to smallest is the exact reverse",
+    sandbox.sortViewList(mixLots).map((l) => l.id), mixSorted.map((l) => l.id).reverse());
+  sandbox.viewSort = "volAsc";
+
   // v3.43 — Find later: bottomed pieces bypass every filter and
   // always render in the Find later section at the bottom.
   const prevStatus43 = sandbox.statusFilter, prevColour43 = sandbox.colourFilter, prevType43 = sandbox.typeFilter;
@@ -3371,7 +3422,7 @@ async function main() {
   // v3.50: the sidebar footer shows the app version under Change
   // password, reading the same constant the header carries.
   check("version49: footer shows the app version", $("appVersion").textContent, "v" + sandbox.APP_VERSION);
-  check("version63: app version is 3.63", sandbox.APP_VERSION, "3.63");
+  check("version64: app version is 3.64", sandbox.APP_VERSION, "3.64");
   // Escape closes it the same way as X: back() first, hidden on popstate.
   const escBacksBefore = hist37.filter((c) => c[0] === "back").length;
   sandbox.document.listeners.keydown[0]({ key: "Escape" });

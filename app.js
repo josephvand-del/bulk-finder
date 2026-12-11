@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '3.63';
+var APP_VERSION = '3.64';
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -2535,6 +2535,13 @@ var viewObserver = null; // IntersectionObserver auto-loading next batches
  * propeller and the 56-tooth turntables were doing exactly that).
  * A millimetre diameter in the dim ("Ø62 mm" -> 7.75) reads the
  * same way — one stud is 8 mm.
+ * Equal-area pieces then order by footprint shape — longest side,
+ * then shortest (v3.64): a 3×2 and a 6×1 are both area 6, but the
+ * old scalar-only key tied them and fell back to part number, so
+ * the 6×1 landed between two 3×2 cards in Joseph's screenshot.
+ * The size key is the tuple [area, longest, shortest], so every
+ * 2×3/3×2 groups together ahead of the 6×1, and largest-to-
+ * smallest is the exact reverse of smallest-to-largest.
  * Price sorts read the BrickOwl price cache (bf:prices) per piece,
  * and a piece with no cached price sorts last in both price
  * directions, so an unpriced piece never outranks a priced one.
@@ -2562,45 +2569,62 @@ function fracNum(s) {
   if (!m) return NaN;
   return parseInt(m[1], 10) + (m[2] ? f[m[2]] : 0);
 }
-// Size from a dim string or a part name, in the order the patterns
-// are tried: stud rectangle ("2 × 4" -> 8), diameter ("5 Diameter"
-// -> 5), millimetre diameter ("Ø62 mm" -> 7.75 — one stud is 8 mm),
-// gear teeth ("56 Tooth" -> 7 — a LEGO gear tooth is about
-// an eighth of a stud, so teeth / 8 is its diameter in studs),
-// length ("12 studs long" -> 12), stud-length ("Bar 4L" -> 4),
-// stud count ("with 4 Studs" -> 4), slash fraction ("1/2" -> 0.5).
-// Anything with no size pattern is 1 — the right size for a 1-stud
+// Size key from a dim string or a part name, in the order the
+// patterns are tried: stud rectangle ("2 × 4" -> [8, 4, 2]),
+// diameter ("5 Diameter" -> [5, 5, 5]), millimetre diameter
+// ("Ø62 mm" -> [7.75, 7.75, 7.75] — one stud is 8 mm), gear teeth
+// ("56 Tooth" -> [7, 7, 7] — a LEGO gear tooth is about an eighth
+// of a stud, so teeth / 8 is its diameter in studs), length
+// ("12 studs long" -> [12, 12, 1]), stud-length ("Bar 4L" ->
+// [4, 4, 1]), stud count ("with 4 Studs" -> [4, 4, 1]), slash
+// fraction ("1/2" -> [0.5, 0.5, 0.5]). The tuple is [area proxy,
+// longest side, shortest side]: area first keeps the established
+// smallest-to-largest order, and the sides break equal-area ties
+// by footprint shape (v3.64) instead of by part number, which put
+// a 6×1 between two 3×2 cards. Rectangle sides are normalised, so
+// 2×3 and 3×2 are the same footprint and group together. Anything
+// with no size pattern is [1, 1, 1] — the right size for a 1-stud
 // piece and a minifig bit, and the reason a size stated only in the
 // name has to be read from the name: deriveDim only writes "N × M"
 // and "Axle N" dims, so the rest arrive with an empty dim.
-function sizeFromText(s) {
+function sizeKeyFromText(s) {
   var t = String(s || '');
   var m = t.match(/(\d+[½¼¾]?)\s*[×x]\s*(\d+[½¼¾]?)/);
-  if (m) { var a = fracNum(m[1]), b = fracNum(m[2]); if (!isNaN(a) && !isNaN(b)) return a * b; }
+  if (m) { var a = fracNum(m[1]), b = fracNum(m[2]); if (!isNaN(a) && !isNaN(b)) return [a * b, Math.max(a, b), Math.min(a, b)]; }
   var d = t.match(/(\d+[½¼¾]?)\s*Diameter/i);
-  if (d) { var dn = fracNum(d[1]); if (!isNaN(dn)) return dn; }
+  if (d) { var dn = fracNum(d[1]); if (!isNaN(dn)) return [dn, dn, dn]; }
   var mm = t.match(/Ø\s*(\d+[½¼¾]?)\s*mm/i);
-  if (mm) { var mn = fracNum(mm[1]); if (!isNaN(mn)) return mn / 8; }
+  if (mm) { var mn = fracNum(mm[1]); if (!isNaN(mn)) return [mn / 8, mn / 8, mn / 8]; }
   var g = t.match(/(\d+)\s*Tooth/i);
-  if (g) { var tn = parseInt(g[1], 10); if (isFinite(tn)) return tn / 8; }
+  if (g) { var tn = parseInt(g[1], 10); if (isFinite(tn)) return [tn / 8, tn / 8, tn / 8]; }
   var l = t.match(/(\d+[½¼¾]?)\s*studs?\s+long/i);
-  if (l) { var n = fracNum(l[1]); if (!isNaN(n)) return n; }
+  if (l) { var n = fracNum(l[1]); if (!isNaN(n)) return [n, n, Math.min(1, n)]; }
   var bl = t.match(/(\d+[½¼¾]?)\s*L\b/);
-  if (bl) { var bn = fracNum(bl[1]); if (!isNaN(bn)) return bn; }
+  if (bl) { var bn = fracNum(bl[1]); if (!isNaN(bn)) return [bn, bn, Math.min(1, bn)]; }
   var sc = t.match(/(\d+[½¼¾]?)\s*Studs\b/i);
-  if (sc) { var sn = fracNum(sc[1]); if (!isNaN(sn)) return sn; }
+  if (sc) { var sn = fracNum(sc[1]); if (!isNaN(sn)) return [sn, sn, Math.min(1, sn)]; }
   var f = t.match(/(\d+)\s*\/\s*(\d+)/);
-  if (f) { var fn = parseInt(f[1], 10), fd = parseInt(f[2], 10); if (fd > 0) return fn / fd; }
-  return 1;
+  if (f) { var fn = parseInt(f[1], 10), fd = parseInt(f[2], 10); if (fd > 0) return [fn / fd, fn / fd, fn / fd]; }
+  return [1, 1, 1];
 }
+function sizeFromText(s) { return sizeKeyFromText(s)[0]; }
 function lotVolume(dim) { return sizeFromText(dim); }
 // A stored dim of "" parses to the 1 fallback, which is also a real
 // size for 1-stud pieces — so only fall back to the name when the
 // dim carries no size pattern at all.
-function cardVolume(item) {
-  if (!item) return 1;
-  if (item.dim) return sizeFromText(item.dim);
-  return sizeFromText(item.name);
+function cardSizeKey(item) {
+  if (!item) return [1, 1, 1];
+  if (item.dim) return sizeKeyFromText(item.dim);
+  return sizeKeyFromText(item.name);
+}
+function cardVolume(item) { return cardSizeKey(item)[0]; }
+// Lexicographic size-tuple comparison: area, then longest side,
+// then shortest. Callers add the part-key tie-break, which makes
+// the size order a deterministic total order.
+function compareCardSize(a, b) {
+  var ka = cardSizeKey(a), kb = cardSizeKey(b);
+  for (var i = 0; i < 3; i++) { if (ka[i] !== kb[i]) return ka[i] - kb[i]; }
+  return 0;
 }
 // Cheapest cached BrickOwl price for one piece, or undefined when the
 // piece has never been priced (a stale cache entry still counts — the
@@ -2614,6 +2638,9 @@ function cardUnitPrice(item) {
 function sortViewList(list) {
   var arr = list.slice();
   var byKey = function (a, b) { var ka = partKeyOf(a), kb = partKeyOf(b); return ka < kb ? -1 : ka > kb ? 1 : 0; };
+  // Size tuple first (area, longest side, shortest side — v3.64),
+  // part key only as the final deterministic tie-break.
+  var bySize = function (a, b) { var d = compareCardSize(a, b); return d !== 0 ? d : byKey(a, b); };
   if (viewSort === 'groupAsc') {
     // Group like parts (v3.44, reworked v3.53): one run per piece type
     // (the display category the type filter uses), smallest to largest
@@ -2642,8 +2669,7 @@ function sortViewList(list) {
         if (gd !== 0) return gd;
         return ca < cb ? -1 : 1;
       }
-      var va = cardVolume(a) - cardVolume(b);
-      return va !== 0 ? va : byKey(a, b);
+      return bySize(a, b);
     });
     return arr;
   }
@@ -2655,28 +2681,25 @@ function sortViewList(list) {
       var na = remOf(a), nb = remOf(b);
       var d = viewSort === 'needDesc' ? nb - na : na - nb;
       if (d !== 0) return d;
-      var v = cardVolume(a) - cardVolume(b);
-      return v !== 0 ? v : byKey(a, b);
+      return bySize(a, b);
     });
     return arr;
   }
   arr.sort(function (a, b) {
     if (viewSort === 'volDesc') {
-      var vd = cardVolume(b) - cardVolume(a);
-      return vd !== 0 ? vd : byKey(a, b);
+      // Exact reverse of smallest-to-largest, tie-break included.
+      return -bySize(a, b);
     }
     if (viewSort === 'priceAsc' || viewSort === 'priceDesc') {
       var pa = cardUnitPrice(a), pb = cardUnitPrice(b);
-      if (pa === undefined && pb === undefined) { var v0 = cardVolume(a) - cardVolume(b); return v0 !== 0 ? v0 : byKey(a, b); }
+      if (pa === undefined && pb === undefined) return bySize(a, b);
       if (pa === undefined) return 1;
       if (pb === undefined) return -1;
       var pd = viewSort === 'priceAsc' ? pa - pb : pb - pa;
       if (pd !== 0) return pd;
-      var v1 = cardVolume(a) - cardVolume(b);
-      return v1 !== 0 ? v1 : byKey(a, b);
+      return bySize(a, b);
     }
-    var va = cardVolume(a) - cardVolume(b);
-    return va !== 0 ? va : byKey(a, b);
+    return bySize(a, b);
   });
   return arr;
 }
