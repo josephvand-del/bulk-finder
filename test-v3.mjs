@@ -135,7 +135,7 @@ function fireBulkLists(payload) {
 
 class MockQuery {
   constructor(table) { this.table = table; this.filters = {}; }
-  select() { return this; }
+  select(cols) { this._selectCols = cols || ''; return this; }
   eq(col, val) { this.filters[col] = val; return this; }
   order() { return this; }
   insert(row) { this._insert = row; return this; }
@@ -144,6 +144,16 @@ class MockQuery {
   upsert(rows) { this._upsert = rows; dbCalls.push({ table: this.table, op: "upsert", rows }); return this; }
   _matches(row) { return Object.keys(this.filters).every((c) => row[c] === this.filters[c]); }
   _stateful(store, keyOf) {
+    // v3.65 — simulate the pre-migration schema: any touch of
+    // kinda_qty errors like PostgREST's schema cache does.
+    if (mockSb._kindaMissing) {
+      const upRows = this._upsert ? (Array.isArray(this._upsert) ? this._upsert : [this._upsert]) : [];
+      if (upRows.some((r) => r && 'kinda_qty' in r) ||
+          (this._update && 'kinda_qty' in this._update) ||
+          String(this._selectCols || '').includes('kinda_qty')) {
+        return { data: null, error: { code: 'PGRST204', message: "Could not find the 'kinda_qty' column in the schema cache" } };
+      }
+    }
     if (this._upsert) {
       const rows = Array.isArray(this._upsert) ? this._upsert : [this._upsert];
       rows.forEach((r) => store.set(keyOf(r), { ...r }));
@@ -164,7 +174,11 @@ class MockQuery {
     // select: snapshot now (a gated select must return the rows as of
     // the call, not as of the gate opening — that is the stale read
     // the dirty-flag re-pull exists to fix).
-    const rows = [...store.values()].filter((r) => this._matches(r)).map((r) => ({ ...r }));
+    const rows = [...store.values()].filter((r) => this._matches(r)).map((r) => {
+      const copy = { ...r };
+      if (String(this._selectCols || '').includes('kinda_qty') && !('kinda_qty' in copy)) copy.kinda_qty = 0;
+      return copy;
+    });
     return { data: rows, error: null };
   }
   async single() {
@@ -199,14 +213,26 @@ class MockQuery {
     }
     if (this._delete) { dbCalls.push({ table: this.table, op: "delete", filters: { ...this.filters } }); return Promise.resolve({ data: null, error: mockSb._deleteError || null }).then(resolve, reject); }
     if (this.table === "user_sets" || this.table === "bulk_lists") dbCalls.push({ table: this.table, op: "select", filters: { ...this.filters } });
+    if (mockSb._kindaMissing && String(this._selectCols || '').includes('kinda_qty')) {
+      return Promise.resolve({ data: null, error: { code: 'PGRST204', message: "Could not find the 'kinda_qty' column in the schema cache" } }).then(resolve, reject);
+    }
+    if (mockSb._kindaMissing && this._upsert) {
+      const upRows = Array.isArray(this._upsert) ? this._upsert : [this._upsert];
+      if (upRows.some((r) => r && 'kinda_qty' in r)) {
+        return Promise.resolve({ data: null, error: { code: 'PGRST204', message: "Could not find the 'kinda_qty' column in the schema cache" } }).then(resolve, reject);
+      }
+    }
     if (this.table === "set_parts") {
-      const rows = setPartsRows;
+      const rows = setPartsRows.map((r) => (String(this._selectCols || '').includes('kinda_qty') && !('kinda_qty' in r)) ? { ...r, kinda_qty: 0 } : r);
       const gate = partsSelectGate;
       return (gate ? gate.then(() => ({ data: rows, error: null })) : Promise.resolve({ data: rows, error: null })).then(resolve, reject);
     }
     if (this.table === "user_sets" && cloudSetRows) return Promise.resolve({ data: cloudSetRows, error: null }).then(resolve, reject);
     if (this.table === "bulk_lists" && cloudBulkListRows) return Promise.resolve({ data: cloudBulkListRows, error: null }).then(resolve, reject);
-    if (this.table === "bulk_list_items" && cloudBulkItemsRows) return Promise.resolve({ data: cloudBulkItemsRows, error: null }).then(resolve, reject);
+    if (this.table === "bulk_list_items" && cloudBulkItemsRows) {
+      const rows = cloudBulkItemsRows.map((r) => (String(this._selectCols || '').includes('kinda_qty') && !('kinda_qty' in r)) ? { ...r, kinda_qty: 0 } : r);
+      return Promise.resolve({ data: rows, error: null }).then(resolve, reject);
+    }
     return Promise.resolve({ data: [], error: null }).then(resolve, reject);
   }
 }
@@ -1034,7 +1060,7 @@ async function main() {
   check("viewer: tapping the photo opens it", sandbox.$('lightbox').hidden, false);
   check("viewer: tapping the photo asked for part 2456", sandbox.viewerPart, '2456');
   sandbox.closeViewer();
-  const counter2456 = card2456.children.find((n) => n.className === 'counter');
+  const counter2456 = card2456.children.find((n) => n.className.split(' ').includes('counter'));
   const minus2456 = counter2456.children[0];
   check("viewer: counter minus still changes the count, not the viewer", sandbox.remOf(item2456), item2456.qty);
   minus2456.listeners.click[0]();
@@ -1569,7 +1595,7 @@ async function main() {
     return n;
   };
   check("merge: no second card for the shared piece", countCardsWithKey("merged|3001|Black"), 1);
-  check("merge: merged card shows the grand total", mergedCard.children.find((d) => d.className === "counter").children.find((s) => s.className === "left").textContent, "6 of 19 left");
+  check("merge: merged card shows the grand total", mergedCard.children.find((d) => d.className.split(" ").includes("counter")).children.find((s) => s.className === "left").textContent, "6 of 19 left");
   check("merge: merged card shows the summed quantity", mergedCard.children.some((d) => d.className === "qty" && d.textContent === "×19"), true);
   // Minus on a shared piece pops the chooser (no preference yet); picking
   // a set credits it there, and the next minus goes straight there.
@@ -1644,7 +1670,7 @@ async function main() {
   check("fold61: folded card shows the colour", foldedCard.children.some((d) => d.className === "colour" && d.textContent === "Black"), true);
   check("fold61: folded card shows the name", foldedCard.children.some((d) => d.className === "partname" && d.textContent === "Plate Round 1 x 1 with Solid Stud"), true);
   check("fold61: folded card shows the summed quantity", foldedCard.children.some((d) => d.className === "qty" && d.textContent === "×15"), true);
-  check("fold61: folded card shows the grand total", foldedCard.children.find((d) => d.className === "counter").children.find((s) => s.className === "left").textContent, "2 of 15 left");
+  check("fold61: folded card shows the grand total", foldedCard.children.find((d) => d.className.split(" ").includes("counter")).children.find((s) => s.className === "left").textContent, "2 of 15 left");
   // Minus pops the chooser (both sets need it); the colour-constrained
   // set lists first. Picking it completes that set's need, so the
   // preference is spent at once.
@@ -2188,7 +2214,7 @@ async function main() {
   await sandbox.ensureCloudBulkList(syncBl);
   check("bulk-sync: first login creates the cloud list", sandbox.bulkCloudIds()[syncBl.id], "blc-Sync-test");
   check("bulk-sync: first login uploads the parts", dbCalls.filter((c) => c.table === "bulk_list_items" && c.op === "upsert").length - bulkUpBefore, 1);
-  check("bulk-sync: uploaded rows carry part, colour, qty", dbCalls.filter((c) => c.table === "bulk_list_items" && c.op === "upsert").pop().rows, [{ list_id: "blc-Sync-test", part: "3001", colour: "Black", qty: 2 }]);
+  check("bulk-sync: uploaded rows carry part, colour, qty", dbCalls.filter((c) => c.table === "bulk_list_items" && c.op === "upsert").pop().rows, [{ list_id: "blc-Sync-test", part: "3001", colour: "Black", qty: 2, kinda_qty: 0 }]);
   const qBefore = dbCalls.filter((c) => c.table === "bulk_list_items" && c.op === "upsert").length;
   sandbox.setScannedQty(syncBl.id, "3001", "Black", 5);
   await sleep(20); // the queued upsert flushes async
@@ -2314,7 +2340,7 @@ async function main() {
   const bl = sandbox.createBulkList("Test bin");
   check("bulk: created with an id", bl.id.slice(0, 3), "bl-");
   sandbox.addScannedPart(bl.id, "3001", "Brick 2 x 4", "Black");
-  check("bulk: one scanned part", sandbox.findBulkList(bl.id).parts, [{ part: "3001", name: "Brick 2 x 4", colour: "Black", qty: 1, img: "https://img.bricklink.com/ItemImage/PN/11/3001.png" }]);
+  check("bulk: one scanned part", sandbox.findBulkList(bl.id).parts, [{ part: "3001", name: "Brick 2 x 4", colour: "Black", qty: 1, kinda: 0, img: "https://img.bricklink.com/ItemImage/PN/11/3001.png" }]);
   sandbox.addScannedPart(bl.id, "3001", "Brick 2 x 4", "Black");
   check("bulk: same part+colour stacks", sandbox.findBulkList(bl.id).parts[0].qty, 2);
   sandbox.addScannedPart(bl.id, "3001", "Brick 2 x 4", "Red");
@@ -2341,13 +2367,13 @@ async function main() {
   // --- v3.33: scan confirm card — added on identify, Cancel undoes it.
   const scanList = sandbox.createBulkList("Scan test");
   sandbox.handleIdentified(scanList.id, "3001", "Brick 2 x 4", 0.97, "data:image/jpeg;base64,xxx");
-  check("scan: piece added on identify", sandbox.findBulkList(scanList.id).parts, [{ part: "3001", name: "Brick 2 x 4", colour: "Black", qty: 1, img: "https://img.bricklink.com/ItemImage/PN/11/3001.png" }]);
+  check("scan: piece added on identify", sandbox.findBulkList(scanList.id).parts, [{ part: "3001", name: "Brick 2 x 4", colour: "Black", qty: 1, kinda: 0, img: "https://img.bricklink.com/ItemImage/PN/11/3001.png" }]);
   check("scan: confirm card shows the part number", sandbox.scanPartNumEl.textContent, "3001");
   check("scan: confirm card shows the name", sandbox.scanPartNameEl.textContent, "Brick 2 x 4");
   check("scan: confirm card shows confidence", sandbox.scanScoreEl.textContent, "Confidence 97%");
   sandbox.scanColourSel.value = "Red";
   sandbox.scanColourSel.listeners.change[0]({ target: sandbox.scanColourSel });
-  check("scan: colour change moves the piece", sandbox.findBulkList(scanList.id).parts, [{ part: "3001", name: "Brick 2 x 4", colour: "Red", qty: 1, img: "https://img.bricklink.com/ItemImage/PN/5/3001.png" }]);
+  check("scan: colour change moves the piece", sandbox.findBulkList(scanList.id).parts, [{ part: "3001", name: "Brick 2 x 4", colour: "Red", qty: 1, kinda: 0, img: "https://img.bricklink.com/ItemImage/PN/5/3001.png" }]);
   sandbox.scanCancelBtn.listeners.click[0]();
   check("scan: Cancel removes the piece", sandbox.findBulkList(scanList.id).parts, []);
   check("scan: Cancel hides the confirm card", sandbox.scanConfirmEl.hidden, true);
@@ -2680,7 +2706,7 @@ async function main() {
   sandbox.scanQtyPlusBtn.listeners.click[0]();
   sandbox.scanColourSel.value = "Red";
   sandbox.scanColourSel.listeners.change[0]({ target: sandbox.scanColourSel });
-  check("qty: colour change moves both copies", sandbox.findBulkList(qtyList.id).parts, [{ part: "3001", name: "Brick 2 x 4", colour: "Red", qty: 2, img: "https://img.bricklink.com/ItemImage/PN/5/3001.png" }]);
+  check("qty: colour change moves both copies", sandbox.findBulkList(qtyList.id).parts, [{ part: "3001", name: "Brick 2 x 4", colour: "Red", qty: 2, kinda: 0, img: "https://img.bricklink.com/ItemImage/PN/5/3001.png" }]);
   // Cancel restores the base the scan started from.
   const cancelList = sandbox.createBulkList("Cancel qty test");
   for (let i = 0; i < 5; i++) sandbox.addScannedPart(cancelList.id, "3001", "Brick 2 x 4", "Black");
@@ -2703,7 +2729,7 @@ async function main() {
   check("qty-assign: Test Set 2 row shows its need of 2", assignQtyRow.children[0].textContent, "Needs 2 · 1/5 pieces found");
   assignQtyRow.listeners.click[0]();
   check("qty-assign: set credited up to its need of 2", JSON.parse(sandbox.localStorage.getItem("bf:counts:10305-1"))["300126-3001-Black"], 0);
-  check("qty-assign: remainder 1 stays in the bulk list", sandbox.findBulkList(assignQtyList.id).parts, [{ part: "3001", name: "Brick 2 x 4", colour: "Black", qty: 1, img: "https://img.bricklink.com/ItemImage/PN/11/3001.png" }]);
+  check("qty-assign: remainder 1 stays in the bulk list", sandbox.findBulkList(assignQtyList.id).parts, [{ part: "3001", name: "Brick 2 x 4", colour: "Black", qty: 1, kinda: 0, img: "https://img.bricklink.com/ItemImage/PN/11/3001.png" }]);
   check("qty-assign: popup closes after assigning", sandbox.scanAssignModal.hidden, true);
   sandbox.saveCounts("10305-1", fullCounts(fixtureInv10305));
 
@@ -2900,7 +2926,7 @@ async function main() {
   sandbox.scanCanvas = makeTestCanvas(100, 100, () => [201, 26, 9]);
   sandbox.handleIdentified(sampleList.id, "3001", "Brick 2 x 4", 0.97, "data:image/jpeg;base64,s1", redBox);
   check("sample: red frame pre-selects Red", sandbox.scanColourSel.value, "Red");
-  check("sample: piece filed as Red", sandbox.findBulkList(sampleList.id).parts, [{ part: "3001", name: "Brick 2 x 4", colour: "Red", qty: 1, img: "https://img.bricklink.com/ItemImage/PN/5/3001.png" }]);
+  check("sample: piece filed as Red", sandbox.findBulkList(sampleList.id).parts, [{ part: "3001", name: "Brick 2 x 4", colour: "Red", qty: 1, kinda: 0, img: "https://img.bricklink.com/ItemImage/PN/5/3001.png" }]);
   check("sample: chips shown", sandbox.scanChipsEl.hidden, false);
   const chipNames = () => sandbox.scanChipsEl.children.filter((c) => c.tagName === "BUTTON").map((c) => c.textContent);
   check("sample: top-3 chips are Red, Trans-Red, Reddish Orange", chipNames(), ["Red", "Trans-Red", "Reddish Orange"]);
@@ -2998,7 +3024,7 @@ async function main() {
   sandbox.scanCanvas = makeTestCanvas(100, 100, () => [155, 154, 90]);
   sandbox.handleIdentified(oliveList.id, "3001", "Brick 2 x 4", 0.97, "data:image/jpeg;base64,o1", redBox);
   check("photo37: sampled Olive Green pre-selects", sandbox.scanColourSel.value, "Olive Green");
-  check("photo37: sampled piece carries its photo", sandbox.findBulkList(oliveList.id).parts, [{ part: "3001", name: "Brick 2 x 4", colour: "Olive Green", qty: 1, img: "https://img.bricklink.com/ItemImage/PN/155/3001.png" }]);
+  check("photo37: sampled piece carries its photo", sandbox.findBulkList(oliveList.id).parts, [{ part: "3001", name: "Brick 2 x 4", colour: "Olive Green", qty: 1, kinda: 0, img: "https://img.bricklink.com/ItemImage/PN/155/3001.png" }]);
   sandbox.scanCancelBtn.listeners.click[0]();
   sandbox.scanCanvas = null;
   sandbox.sets = sandbox.sets.filter((s) => s.key !== "olive-1");
@@ -3422,7 +3448,7 @@ async function main() {
   // v3.50: the sidebar footer shows the app version under Change
   // password, reading the same constant the header carries.
   check("version49: footer shows the app version", $("appVersion").textContent, "v" + sandbox.APP_VERSION);
-  check("version64: app version is 3.64", sandbox.APP_VERSION, "3.64");
+  check("version65: app version is 3.65", sandbox.APP_VERSION, "3.65");
   // Escape closes it the same way as X: back() first, hidden on popstate.
   const escBacksBefore = hist37.filter((c) => c[0] === "back").length;
   sandbox.document.listeners.keydown[0]({ key: "Escape" });
@@ -4213,6 +4239,231 @@ async function main() {
     sandbox.bulkMergedThisSession = prevMerged63;
     sandbox.LS.set("bf:outbox", []);
   }
+
+  // --- v3.65 — kinda placeholders: separate semi-correct count,
+  // badge fraction, covered ring, auto-replace, accept conversion,
+  // sidebar toggle (data kept while off), merged sums, bulk rows,
+  // local persistence, missing-column fallback, cloud delta CAS.
+  {
+    const prevUser65 = sandbox.user;
+    const prevBulkLists65 = sandbox.bulkLists;
+    const prevBulkIds65 = sandbox.LS.get("bf:bulkCloudIds", {});
+    const findAll65 = (root, cls, out) => {
+      out = out || [];
+      (root.children || []).forEach((c) => {
+        if ((c.className || "").split(" ").includes(cls)) out.push(c);
+        findAll65(c, cls, out);
+      });
+      return out;
+    };
+    sandbox.user = null; // guest: local-only first
+    sandbox.bulkViewId = null;
+    sandbox.LS.set("bf:outbox", []);
+    sandbox.setKindaOn(true);
+    sandbox.setSelected(["8961-1"]);
+    const inv65 = sandbox.getInventory("8961-1");
+    const lot65 = { ...inv65.items.find((it) => it.id === "300126-3001-Black"), setKey: "8961-1" };
+    const setRem65 = (n) => {
+      if (!sandbox.remainingBySet["8961-1"]) sandbox.remainingBySet["8961-1"] = sandbox.loadCounts("8961-1");
+      sandbox.remainingBySet["8961-1"][lot65.id] = n;
+      sandbox.saveCounts("8961-1", sandbox.remainingBySet["8961-1"]);
+    };
+    const clearKinda65 = () => { sandbox.kindaBySet["8961-1"] = {}; sandbox.saveKinda("8961-1"); };
+    setRem65(4); clearKinda65();
+    check("kinda65: toggle defaults on", sandbox.kindaOn, true);
+    check("kinda65: toggle button labels on", $("kindaToggleBtn").textContent, "≈ Kinda placeholders: On");
+    sandbox.changeKinda(lot65, +1);
+    sandbox.changeKinda(lot65, +1);
+    check("kinda65: taps record placeholders", sandbox.rawKindaOfLot(lot65), 2);
+    check("kinda65: left is unchanged", sandbox.remOf(lot65), 4);
+    check("kinda65: badge fraction state", sandbox.kindaStateFor(lot65).badge, "2/4 kinda");
+    check("kinda65: not covered yet", sandbox.kindaStateFor(lot65).covered, false);
+    check("kinda65: persisted locally", JSON.parse(sandbox.localStorage.getItem("bf:kinda:8961-1"))[lot65.id], 2);
+    delete sandbox.kindaBySet["8961-1"];
+    check("kinda65: persistence round-trip", sandbox.loadKinda("8961-1")[lot65.id], 2);
+    let card65 = sandbox.buildCard(lot65);
+    let stack65 = findAll65(card65, "counter-plus-stack")[0];
+    check("kinda65: kinda button sits above plus", stack65.children.map((c) => c.textContent), ["≈+", "+"]);
+    check("kinda65: card badge shows fraction", findAll65(card65, "kinda-badge")[0].textContent, "2/4 kinda");
+    check("kinda65: no ring before covered", card65.className.split(" ").includes("kinda-covered"), false);
+    // Long-press decrements; the click after it is swallowed; a
+    // normal tap increments; movement cancels the hold (scroll).
+    const kbtn65 = findAll65(card65, "kinda-btn")[0];
+    kbtn65.listeners.pointerdown[0]({ button: 0, clientX: 10, clientY: 10 });
+    await sleep(560);
+    check("kinda65: long-press decrements", sandbox.rawKindaOfLot(lot65), 1);
+    kbtn65.listeners.click[0]();
+    check("kinda65: click after long-press swallowed", sandbox.rawKindaOfLot(lot65), 1);
+    kbtn65.listeners.click[0]();
+    check("kinda65: normal tap increments", sandbox.rawKindaOfLot(lot65), 2);
+    kbtn65.listeners.pointerdown[0]({ button: 0, clientX: 10, clientY: 10 });
+    kbtn65.listeners.pointermove[0]({ clientX: 40, clientY: 10 });
+    await sleep(560);
+    check("kinda65: scroll movement cancels hold", sandbox.rawKindaOfLot(lot65), 2);
+    // Covered at kinda >= left; extra taps absorbed.
+    sandbox.changeKinda(lot65, +1);
+    sandbox.changeKinda(lot65, +1);
+    check("kinda65: covered badge", sandbox.kindaStateFor(lot65).badge, "covered by kinda");
+    check("kinda65: covered state", sandbox.kindaStateFor(lot65).covered, true);
+    check("kinda65: tap past covered absorbed", sandbox.changeKinda(lot65, +1), false);
+    card65 = sandbox.buildCard(lot65);
+    check("kinda65: covered ring on card", card65.className.split(" ").includes("kinda-covered"), true);
+    // Auto-replace: a real find drops left and effective kinda with
+    // it; undoing the find brings the placeholder back.
+    sandbox.changeRemaining(lot65, -1);
+    check("kinda65: real find auto-replaces placeholder", [sandbox.remOf(lot65), sandbox.kindaStateFor(lot65).kinda], [3, 3]);
+    sandbox.changeRemaining(lot65, +1);
+    check("kinda65: undo restores placeholder", [sandbox.remOf(lot65), sandbox.kindaStateFor(lot65).kinda], [4, 4]);
+    // Accept: badge tap -> confirm -> converts to found, kinda clears.
+    card65 = sandbox.buildCard(lot65);
+    findAll65(card65, "kinda-badge")[0].listeners.click[0]();
+    check("kinda65: accept asks first", sandbox.confirmModal.hidden, false);
+    sandbox.confirmYesEl.listeners.click[0]();
+    check("kinda65: accept converts to found", sandbox.remOf(lot65), 0);
+    check("kinda65: accept clears kinda", sandbox.rawKindaOfLot(lot65), 0);
+    // Toggle off hides UI, keeps data; on restores it.
+    setRem65(4); clearKinda65();
+    sandbox.changeKinda(lot65, +1);
+    sandbox.changeKinda(lot65, +1);
+    sandbox.setKindaOn(false);
+    check("kinda65: toggle persists off", JSON.parse(sandbox.localStorage.getItem("bf:kindaOn")), false);
+    card65 = sandbox.buildCard(lot65);
+    check("kinda65: off hides kinda button", findAll65(card65, "kinda-btn").length, 0);
+    check("kinda65: off hides badge", findAll65(card65, "kinda-badge").length, 0);
+    check("kinda65: off keeps data", sandbox.rawKindaOfLot(lot65), 2);
+    sandbox.setKindaOn(true);
+    card65 = sandbox.buildCard(lot65);
+    check("kinda65: on restores badge", findAll65(card65, "kinda-badge")[0].textContent, "2/4 kinda");
+    // Merged card: sums across lots; tap fills first lot with room,
+    // long-press decrement takes from the last lot holding kinda.
+    const lotA65 = { ...lot65 };
+    const lotB65 = { ...lot65, setKey: "10294-1" };
+    sandbox.items = [lotA65, lotB65];
+    sandbox.selectedKeys = ["8961-1", "10294-1"];
+    sandbox.remainingBySet["8961-1"][lot65.id] = 2;
+    if (!sandbox.remainingBySet["10294-1"]) sandbox.remainingBySet["10294-1"] = {};
+    sandbox.remainingBySet["10294-1"][lot65.id] = 3;
+    sandbox.kindaBySet["8961-1"] = { [lot65.id]: 1 };
+    sandbox.kindaBySet["10294-1"] = {};
+    const merged65 = { merged: true, id: lot65.id, setKey: "8961-1", colour: "Black", qty: 5, lots: [{ setKey: "8961-1", id: lot65.id, qty: 2 }, { setKey: "10294-1", id: lot65.id, qty: 3 }] };
+    check("kinda65: merged badge sums lots", sandbox.kindaStateFor(merged65).badge, "1/5 kinda");
+    sandbox.changeKinda(merged65, +1);
+    check("kinda65: merged tap fills first lot with room", [sandbox.rawKindaOfLot(lotA65), sandbox.rawKindaOfLot(lotB65)], [2, 0]);
+    sandbox.changeKinda(merged65, +1);
+    check("kinda65: merged tap moves to next lot", [sandbox.rawKindaOfLot(lotA65), sandbox.rawKindaOfLot(lotB65)], [2, 1]);
+    sandbox.changeKinda(merged65, -1);
+    check("kinda65: merged decrement takes from last lot", [sandbox.rawKindaOfLot(lotA65), sandbox.rawKindaOfLot(lotB65)], [2, 0]);
+    sandbox.kindaBySet["10294-1"] = {};
+    sandbox.setSelected(["8961-1"]);
+    setRem65(4); clearKinda65();
+    // Bulk rows: badge, auto-replace on exact scan, accept, and a
+    // placeholder-only row surviving exact qty hitting zero.
+    sandbox.bulkLists = [];
+    const bl65 = sandbox.createBulkList("Kinda 65");
+    bl65.parts = [{ part: "3001", name: "Brick 2 x 4", colour: "Black", qty: 2, kinda: 0, img: "" }];
+    sandbox.saveBulkLists();
+    const bp65 = bl65.parts[0];
+    sandbox.changeBulkKinda(bl65, bp65, +1);
+    sandbox.changeBulkKinda(bl65, bp65, +1);
+    let brow65 = sandbox.buildBulkRow(bl65, bp65);
+    check("kinda65: bulk badge", findAll65(brow65, "bulk-kinda-badge")[0].textContent, "2 kinda");
+    check("kinda65: bulk ring", brow65.className.split(" ").includes("kinda-covered"), true);
+    check("kinda65: bulk kinda button above plus", findAll65(brow65, "bulk-plus-stack")[0].children.map((c) => c.textContent), ["≈+", "+"]);
+    sandbox.addScannedPart(bl65.id, "3001", "Brick 2 x 4", "Black");
+    check("kinda65: exact scan auto-replaces bulk placeholder", [bp65.qty, bp65.kinda], [3, 1]);
+    sandbox.acceptBulkKinda(bl65, bp65);
+    check("kinda65: bulk accept converts into qty", [bp65.qty, bp65.kinda], [4, 0]);
+    sandbox.changeBulkKinda(bl65, bp65, +1);
+    sandbox.setScannedQty(bl65.id, "3001", "Black", 0);
+    check("kinda65: placeholder-only bulk row kept", [bl65.parts.length, bp65.qty, bp65.kinda], [1, 0, 1]);
+    sandbox.setKindaOn(false);
+    brow65 = sandbox.buildBulkRow(bl65, bp65);
+    check("kinda65: bulk off hides kinda UI", findAll65(brow65, "bulk-kinda-btn").length + findAll65(brow65, "bulk-kinda-badge").length, 0);
+    check("kinda65: bulk off keeps data", bp65.kinda, 1);
+    sandbox.setKindaOn(true);
+    sandbox.bulkLists = prevBulkLists65;
+    sandbox.saveBulkLists();
+    // Missing column: kinda stays local, op drains, found sync works.
+    sandbox.user = { id: "u-1", email: "josephvand@gmail.com" };
+    const meta65 = sandbox.sets.find((s) => s.key === "8961-1");
+    meta65.user_set_id = "us-8961-1";
+    mockSb._kindaMissing = true;
+    sandbox.kindaCloudAvailable = null;
+    cloudPartsStore = new Map();
+    cloudPartsStore.set("us-8961-1|" + lot65.id, { user_set_id: "us-8961-1", part_key: lot65.id, qty_remaining: 5, qty_needed: lot65.qty });
+    setRem65(5); clearKinda65();
+    sandbox.changeKinda(lot65, +1);
+    await sleep(40);
+    check("kinda65: missing column keeps local kinda", sandbox.rawKindaOfLot(lot65), 1);
+    check("kinda65: missing column marked local-only", sandbox.kindaCloudAvailable, false);
+    check("kinda65: missing column op drains", sandbox.outbox().length, 0);
+    sandbox.changeRemaining(lot65, -1);
+    await sleep(40);
+    check("kinda65: found sync unaffected by missing column", cloudPartsStore.get("us-8961-1|" + lot65.id).qty_remaining, 4);
+    check("kinda65: whole-set upload falls back without column", await sandbox.uploadAllParts("us-8961-1", "8961-1", sandbox.remainingBySet["8961-1"]), true);
+    // Column present: kinda delta CAS, simultaneous taps both count.
+    mockSb._kindaMissing = false;
+    sandbox.kindaCloudAvailable = null;
+    cloudPartsStore.set("us-8961-1|" + lot65.id, { user_set_id: "us-8961-1", part_key: lot65.id, qty_remaining: 4, qty_needed: lot65.qty, kinda_qty: 3 });
+    setRem65(4);
+    sandbox.kindaBySet["8961-1"] = { [lot65.id]: 2 };
+    sandbox.saveKinda("8961-1");
+    sandbox.changeKinda(lot65, +1);
+    await sleep(40);
+    check("kinda65: cloud kinda delta lands on remote value", cloudPartsStore.get("us-8961-1|" + lot65.id).kinda_qty, 4);
+    check("kinda65: cloud kinda op drained", sandbox.outbox().length, 0);
+    // Pull adopts cloud kinda; first read uploads pre-migration local.
+    cloudPartsStore = null; // pull reads the fixture rows below
+    sandbox.LS.set("bf:kindaCloudSeen:8961-1", true);
+    sandbox.kindaBySet["8961-1"] = {};
+    setPartsRows = [{ part_key: lot65.id, qty_remaining: 4, kinda_qty: 3 }];
+    await sandbox.pullRemoteCounts(meta65);
+    check("kinda65: pull adopts cloud kinda", sandbox.rawKindaOfLot(lot65), 3);
+    sandbox.LS.remove("bf:kindaCloudSeen:8961-1");
+    sandbox.kindaBySet["8961-1"] = { [lot65.id]: 4 };
+    sandbox.saveKinda("8961-1");
+    setPartsRows = [{ part_key: lot65.id, qty_remaining: 4, kinda_qty: 1 }];
+    cloudPartsStore = new Map();
+    cloudPartsStore.set("us-8961-1|" + lot65.id, { user_set_id: "us-8961-1", part_key: lot65.id, qty_remaining: 4, qty_needed: lot65.qty, kinda_qty: 1 });
+    await sandbox.pullRemoteCounts(meta65);
+    await sleep(40);
+    check("kinda65: first read keeps higher local kinda", sandbox.rawKindaOfLot(lot65), 4);
+    check("kinda65: first read uploads the difference", cloudPartsStore.get("us-8961-1|" + lot65.id).kinda_qty, 4);
+    setPartsRows = [];
+    cloudPartsStore = null;
+    // Bulk cloud kinda delta + missing-column drain.
+    sandbox.bulkLists = [];
+    sandbox.LS.set("bf:bulkCloudIds", {});
+    const blc65 = sandbox.createBulkList("Kinda cloud 65");
+    await sleep(40);
+    const blcCloud65 = sandbox.bulkCloudIds()[blc65.id];
+    blc65.parts = [{ part: "3001", name: "Brick 2 x 4", colour: "Black", qty: 2, kinda: 1, img: "" }];
+    sandbox.saveBulkLists();
+    cloudBulkStore = new Map();
+    cloudBulkStore.set(blcCloud65 + "|3001|Black", { list_id: blcCloud65, part: "3001", colour: "Black", qty: 2, kinda_qty: 1 });
+    sandbox.kindaCloudAvailable = null;
+    sandbox.changeBulkKinda(blc65, blc65.parts[0], +1);
+    await sleep(40);
+    check("kinda65: bulk cloud kinda delta lands", cloudBulkStore.get(blcCloud65 + "|3001|Black").kinda_qty, 2);
+    mockSb._kindaMissing = true;
+    sandbox.kindaCloudAvailable = null;
+    sandbox.changeBulkKinda(blc65, blc65.parts[0], +1);
+    await sleep(40);
+    check("kinda65: bulk missing column keeps local + drains", [blc65.parts[0].kinda, sandbox.outbox().length], [3, 0]);
+    sandbox.addScannedPart(blc65.id, "3001", "Brick 2 x 4", "Black");
+    await sleep(40);
+    check("kinda65: bulk found sync unaffected by missing column", cloudBulkStore.get(blcCloud65 + "|3001|Black").qty, 3);
+    mockSb._kindaMissing = false;
+    cloudBulkStore = null;
+    sandbox.kindaCloudAvailable = null;
+    sandbox.bulkLists = prevBulkLists65;
+    sandbox.saveBulkLists();
+    sandbox.LS.set("bf:bulkCloudIds", prevBulkIds65);
+    sandbox.user = prevUser65;
+    sandbox.LS.set("bf:outbox", []);
+    setRem65(4); clearKinda65();
+  }
+
 
   invokeHandler = null;
 

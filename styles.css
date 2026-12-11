@@ -700,3 +700,41 @@ input, select {
 .opt-budget { display: inline-flex; align-items: center; gap: 6px; margin-left: 6px; }
 .opt-budget-label { font-size: 13px; color: #555; }
 .opt-budget-input { width: 90px; min-height: 36px; padding: 6px 8px; border: 2px solid #999; border-radius: 8px; background: #fff; color: #222; font: inherit; }
+
+
+/* ---------- Kinda placeholders (v3.65) ---------- */
+.card { position: relative; }
+.card.kinda-covered, .bulk-row.kinda-covered {
+  border-color: #e08a00;
+  box-shadow: 0 0 0 2px #e08a00;
+}
+.kinda-badge {
+  position: absolute; top: 8px; right: 8px; z-index: 2;
+  background: #e08a00; color: #fff; border: 2px solid #b96f00;
+  border-radius: 999px; padding: 2px 9px;
+  font-size: 12px; font-weight: 700; line-height: 1.35;
+  cursor: default;
+}
+.kinda-badge:disabled { opacity: 1; }
+.kinda-badge-covered { cursor: pointer; }
+.bulk-kinda-badge { position: static; margin-top: 4px; cursor: pointer; }
+.counter-kinda { align-items: flex-end; }
+.counter-kinda .left { padding-bottom: 12px; }
+.counter-plus-stack, .bulk-plus-stack {
+  display: flex; flex-direction: column; gap: 6px; flex-shrink: 0;
+}
+.counter .kinda-btn {
+  min-width: 44px; min-height: 36px;
+  font-size: 17px; font-weight: 800;
+  background: #e08a00; border-color: #b96f00; color: #fff;
+  touch-action: manipulation; -webkit-user-select: none; user-select: none;
+}
+.bulk-kinda-btn {
+  width: 34px; height: 28px; flex-shrink: 0;
+  font-size: 14px; font-weight: 800; line-height: 1;
+  background: #e08a00; border: 2px solid #b96f00; border-radius: 8px;
+  color: #fff; cursor: pointer; padding: 0;
+  touch-action: manipulation; -webkit-user-select: none; user-select: none;
+}
+.kinda-toggle { text-align: left; }
+.kinda-toggle-on { border-color: #b96f00; box-shadow: inset 0 0 0 1px #e08a00; }

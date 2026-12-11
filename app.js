@@ -1,4 +1,4 @@
-/* Bulk Finder v3.62 — multi-set LEGO bulk-hunt tracker.
+/* Bulk Finder v3.65 — multi-set LEGO bulk-hunt tracker.
  *
  * Single-page app, no framework. Static files on GitHub Pages.
  * Backend: Supabase (Postgres + Auth). The app is LOCAL-FIRST:
@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '3.64';
+var APP_VERSION = '3.65';
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -202,6 +202,8 @@ function partNumOf(item) { var parts = String(item.id || '').split('-'); return 
 /* ---------- Local storage ----------
  * bf:sets            — set metas known on this device
  * bf:counts:<setNum> — remaining map { partKey: remaining } for a set
+ * bf:kinda:<setNum>  — placeholder map { partKey: kindaQty } (v3.65)
+ * bf:kindaOn         — placeholder UI toggle on this device (v3.65)
  * bf:cloudIds        — { setNum: user_sets.id } for cloud sets
  * bf:outbox          — pending sync ops (retried until they land)
  * bf:activeSet       — last opened set
@@ -348,6 +350,175 @@ function remOf(item) {
   if (!map) return item.qty;
   return map[item.id] === undefined ? item.qty : map[item.id];
 }
+
+/* ---------- Kinda placeholders (v3.65) ----------
+ * A semi-correct piece (wrong shade, old mold, close variant) is
+ * tracked separately from exact finds: kinda never reduces the
+ * remaining count. Displayed kinda is capped at remaining, so a
+ * real find silently replaces one placeholder; undoing that find
+ * brings the placeholder back. Raw counts persist locally per lot
+ * and sync as deltas once the kinda_qty migration has run. */
+var kindaOn = LS.get('bf:kindaOn', true) !== false;
+var kindaBySet = {}; // setKey -> { lotId -> raw placeholder count }
+function kindaKey(setNum) { return 'bf:kinda:' + setNum; }
+function loadKinda(setNum) {
+  if (!kindaBySet[setNum]) {
+    var saved = LS.get(kindaKey(setNum), {});
+    var map = {};
+    if (saved && typeof saved === 'object') {
+      Object.keys(saved).forEach(function (k) {
+        var n = Math.floor(Number(saved[k]));
+        if (isFinite(n) && n > 0) map[k] = n;
+      });
+    }
+    kindaBySet[setNum] = map;
+  }
+  return kindaBySet[setNum];
+}
+function saveKinda(setNum) { LS.set(kindaKey(setNum), loadKinda(setNum)); }
+function rawKindaOfLot(lot) {
+  if (!lot || !lot.setKey) return 0;
+  return loadKinda(lot.setKey)[lot.id] || 0;
+}
+function effectiveKindaOfLot(lot) { return Math.min(rawKindaOfLot(lot), remOf(lot)); }
+// Lot records behind a card: merged cards carry refs, a plain card is
+// its own lot. lotRecord only searches the loaded combined items, so
+// fall back to a minimal record (remOf/kinda only need setKey/id/qty).
+function kindaLotsFor(item) {
+  if (!item) return [];
+  if (!item.merged) return [item];
+  return (item.lots || []).map(function (lr) {
+    var lot = lotRecord(lr.setKey, lr.id);
+    if (lot) return lot;
+    return { setKey: lr.setKey, id: lr.id, qty: lr.qty };
+  });
+}
+function kindaStateFor(item) {
+  var lots = kindaLotsFor(item);
+  var left = 0, kinda = 0, raw = 0;
+  lots.forEach(function (lot) {
+    left += remOf(lot);
+    raw += rawKindaOfLot(lot);
+    kinda += effectiveKindaOfLot(lot);
+  });
+  return {
+    lots: lots, left: left, kinda: kinda, raw: raw,
+    covered: left > 0 && kinda >= left,
+    badge: kinda <= 0 ? '' : (left > 0 && kinda >= left ? 'covered by kinda' : kinda + '/' + left + ' kinda')
+  };
+}
+function setRawKinda(lot, nextRaw, queueCloud) {
+  nextRaw = Math.max(0, Math.floor(Number(nextRaw) || 0));
+  var map = loadKinda(lot.setKey);
+  var before = map[lot.id] || 0;
+  if (nextRaw === before) return 0;
+  if (nextRaw > 0) map[lot.id] = nextRaw; else delete map[lot.id];
+  saveKinda(lot.setKey);
+  if (queueCloud !== false) {
+    var meta = findSet(lot.setKey);
+    if (meta) enqueueKindaPartSync(meta, lot, nextRaw - before);
+  }
+  return nextRaw - before;
+}
+// Merged-card choice: a tap fills the first lot (in card order) that
+// still has uncovered remaining; a long-press takes from the last
+// lot holding placeholders, mirroring fill order in reverse.
+function changeKinda(item, delta) {
+  if (!kindaOn || !delta) return false;
+  var lots = kindaLotsFor(item);
+  var i, lot;
+  if (delta > 0) {
+    for (i = 0; i < lots.length; i++) {
+      lot = lots[i];
+      if (effectiveKindaOfLot(lot) < remOf(lot)) {
+        setRawKinda(lot, Math.min(rawKindaOfLot(lot), remOf(lot)) + 1);
+        updateOneCard(item);
+        return true;
+      }
+    }
+    return false;
+  }
+  for (i = lots.length - 1; i >= 0; i--) {
+    lot = lots[i];
+    var eff = effectiveKindaOfLot(lot);
+    if (eff > 0) {
+      setRawKinda(lot, eff - 1);
+      updateOneCard(item);
+      return true;
+    }
+  }
+  return false;
+}
+function acceptKinda(item) {
+  var st = kindaStateFor(item);
+  if (!st.covered) return false;
+  var conversions = st.lots.map(function (lot) {
+    return { lot: lot, n: effectiveKindaOfLot(lot) };
+  }).filter(function (c) { return c.n > 0; });
+  // Clear placeholders first (including any raw excess above left),
+  // then credit the exact finds lot by lot.
+  st.lots.forEach(function (lot) { if (rawKindaOfLot(lot) > 0) setRawKinda(lot, 0); });
+  conversions.forEach(function (c) { changeRemaining(c.lot, -c.n, { silent: true }); });
+  if (remOf(viewItemForCard(item)) === 0) playMinikitSound(); else playStudSound();
+  updateOneCard(item);
+  return true;
+}
+function confirmAcceptKinda(item) {
+  var st = kindaStateFor(item);
+  if (!st.covered) return;
+  showConfirm({
+    title: 'Accept placeholders?',
+    message: 'Count ' + st.kinda + ' semi-correct piece' + (st.kinda === 1 ? '' : 's') + ' as found and stop hunting this part?',
+    confirmLabel: 'Accept placeholders',
+    danger: false,
+    onConfirm: function () { acceptKinda(item); }
+  });
+}
+// Long-press = decrement, tap = increment. Movement cancels (scroll
+// stays scroll), and the click after a long-press is swallowed.
+function attachKindaPress(btn, onTap, onLong) {
+  var timer = null, startX = 0, startY = 0;
+  function cancel() { if (timer) { clearTimeout(timer); timer = null; } }
+  btn.addEventListener('pointerdown', function (e) {
+    if (e.button !== undefined && e.button !== 0) return;
+    startX = e.clientX || 0; startY = e.clientY || 0;
+    cancel();
+    timer = setTimeout(function () {
+      timer = null;
+      btn._kindaSuppressClick = true;
+      setTimeout(function () { btn._kindaSuppressClick = false; }, 1000);
+      onLong();
+    }, 500);
+  });
+  btn.addEventListener('pointermove', function (e) {
+    if (!timer) return;
+    var dx = (e.clientX || 0) - startX, dy = (e.clientY || 0) - startY;
+    if (dx * dx + dy * dy > 100) cancel();
+  });
+  btn.addEventListener('pointerup', cancel);
+  btn.addEventListener('pointercancel', cancel);
+  btn.addEventListener('pointerleave', cancel);
+  btn.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+  btn.addEventListener('click', function () {
+    if (btn._kindaSuppressClick) { btn._kindaSuppressClick = false; return; }
+    onTap();
+  });
+}
+function setKindaOn(on) {
+  kindaOn = !!on;
+  LS.set('bf:kindaOn', kindaOn);
+  var btn = $('kindaToggleBtn');
+  if (btn) {
+    btn.textContent = '≈ Kinda placeholders: ' + (kindaOn ? 'On' : 'Off');
+    btn.setAttribute('aria-checked', kindaOn ? 'true' : 'false');
+    btn.classList.toggle('kinda-toggle-on', kindaOn);
+  }
+  // Data is never touched here — off only hides the UI.
+  if (bulkViewId) renderBulkViewPreservingScroll();
+  else if (selectedKeys.length) renderSetView();
+  return kindaOn;
+}
+
 var mergedThisSession = {};   // set_num -> true once cloud merge ran
 var cloudMergePromises = {};  // set_num -> in-flight cloud-merge promise
 var statusFilter = 'needed'; // all | needed | done (Still needed is the default)
@@ -495,6 +666,26 @@ function saveCounts(setNum, map) { LS.set(countsKey(setNum), map); }
 function cloudIds() { return LS.get('bf:cloudIds', {}); }
 function saveCloudIds(map) { LS.set('bf:cloudIds', map); }
 
+/* ---------- Kinda cloud capability (v3.65) ----------
+ * kinda_qty ships in a migration Joseph may not have run yet. Until
+ * a select/write proves the column exists, kinda stays local-first:
+ * a missing-column error marks it unavailable for the session, the
+ * kinda op is dropped (local data kept), and found-count sync is
+ * never blocked or broken by it. */
+var kindaCloudAvailable = null; // null unknown, true present, false missing
+function isKindaColumnMissing(error) {
+  if (!error) return false;
+  var text = String(error.message || '') + ' ' + String(error.details || '') + ' ' + String(error.hint || '');
+  return error.code === 'PGRST204' || error.code === '42703' || /kinda_qty/.test(text);
+}
+function stripKindaQty(rows) {
+  return (Array.isArray(rows) ? rows : [rows]).map(function (r) {
+    var copy = {};
+    Object.keys(r || {}).forEach(function (k) { if (k !== 'kinda_qty') copy[k] = r[k]; });
+    return copy;
+  });
+}
+
 /* ---------- Sync: outbox (retry queue) ---------- */
 function outbox() { return LS.get('bf:outbox', []); }
 function saveOutbox(list) { LS.set('bf:outbox', list); }
@@ -520,6 +711,12 @@ function enqueuePartSync(setMeta, item, delta) {
   enqueueSync({ kind: 'partDelta', user_set_id: setMeta.user_set_id, part_key: item.id, delta: delta, row: partRow(setMeta.user_set_id, item, remOf(item)) });
 }
 
+function enqueueKindaPartSync(setMeta, item, delta) {
+  if (!setMeta.user_set_id || !delta) return;
+  if (kindaCloudAvailable === false) return; // local-only until migration
+  enqueueSync({ kind: 'kindaPartDelta', user_set_id: setMeta.user_set_id, part_key: item.id, delta: delta, row: partRow(setMeta.user_set_id, item, remOf(item)) });
+}
+
 // One upsert carrying every lot of a set (used when a set is added).
 function enqueueBulkSync(setMeta) {
   if (!setMeta.user_set_id) return;
@@ -527,12 +724,12 @@ function enqueueBulkSync(setMeta) {
   if (!inv) return;
   var map = remainingBySet[setMeta.set_num] || {};
   var rows = inv.items.map(function (it) {
-    return partRow(setMeta.user_set_id, it, map[it.id] === undefined ? it.qty : map[it.id]);
+    return partRow(setMeta.user_set_id, it, map[it.id] === undefined ? it.qty : map[it.id], setMeta.set_num);
   });
   enqueueSync({ kind: 'bulk', user_set_id: setMeta.user_set_id, rows: rows });
 }
 
-function partRow(userSetId, item, qtyRemaining) {
+function partRow(userSetId, item, qtyRemaining, setNum) {
   return {
     user_set_id: userSetId,
     part_key: item.id,
@@ -540,6 +737,7 @@ function partRow(userSetId, item, qtyRemaining) {
     color_name: item.colour || picturedColour(item),
     qty_needed: item.qty,
     qty_remaining: qtyRemaining,
+    kinda_qty: (setNum || item.setKey) ? (loadKinda(setNum || item.setKey)[item.id] || 0) : 0,
     img_url: item.img,
     tier: item.tier,
     is_any_color: !!item.any,
@@ -566,7 +764,13 @@ async function applyPartDelta(op) {
     if (!row) {
       // No cloud row for this lot yet (set added here, first sync):
       // insert the absolute local value the op carried.
-      return sb.from('set_parts').upsert([op.row], { onConflict: 'user_set_id,part_key' });
+      var ins = await sb.from('set_parts').upsert([op.row], { onConflict: 'user_set_id,part_key' });
+      if (ins.error && isKindaColumnMissing(ins.error)) {
+        kindaCloudAvailable = false;
+        return sb.from('set_parts').upsert(stripKindaQty([op.row]), { onConflict: 'user_set_id,part_key' });
+      }
+      if (!ins.error) kindaCloudAvailable = true;
+      return ins;
     }
     var cur = Math.max(0, row.qty_remaining);
     var cap = (typeof row.qty_needed === 'number' && row.qty_needed > 0) ? row.qty_needed : (op.row.qty_needed || cur);
@@ -588,30 +792,120 @@ async function applyPartDelta(op) {
 // read, so a scan that landed meanwhile is never deleted under us).
 async function applyBulkDelta(op) {
   for (var attempt = 0; attempt < 8; attempt++) {
-    var sel = await sb.from('bulk_list_items').select('qty')
+    var sel = await sb.from('bulk_list_items').select('qty,kinda_qty')
       .eq('list_id', op.list_id).eq('part', op.part).eq('colour', op.colour);
+    if (sel.error && isKindaColumnMissing(sel.error)) {
+      kindaCloudAvailable = false;
+      sel = await sb.from('bulk_list_items').select('qty')
+        .eq('list_id', op.list_id).eq('part', op.part).eq('colour', op.colour);
+    } else if (!sel.error) kindaCloudAvailable = true;
     if (sel.error) return sel;
     var row = sel.data && sel.data[0];
     if (!row) {
       if (op.delta <= 0) return { error: null }; // already gone
-      return sb.from('bulk_list_items')
-        .upsert([{ list_id: op.list_id, part: op.part, colour: op.colour, qty: op.delta }], { onConflict: 'list_id,part,colour' });
+      var insRow = { list_id: op.list_id, part: op.part, colour: op.colour, qty: op.delta };
+      if (kindaCloudAvailable !== false) insRow.kinda_qty = op.kinda_qty || 0;
+      var ins = await sb.from('bulk_list_items').upsert([insRow], { onConflict: 'list_id,part,colour' });
+      if (ins.error && isKindaColumnMissing(ins.error)) {
+        kindaCloudAvailable = false;
+        return sb.from('bulk_list_items').upsert(stripKindaQty([insRow]), { onConflict: 'list_id,part,colour' });
+      }
+      return ins;
     }
     var next = row.qty + op.delta;
-    if (next <= 0) {
+    var kindaQty = typeof row.kinda_qty === 'number' ? row.kinda_qty : 0;
+    if (next <= 0 && kindaQty <= 0) {
       var del = await sb.from('bulk_list_items').delete()
         .eq('list_id', op.list_id).eq('part', op.part).eq('colour', op.colour).eq('qty', row.qty)
         .select('part');
       if (del.error) return del;
       if (del.data && del.data.length) return { error: null };
     } else {
-      var upd = await sb.from('bulk_list_items').update({ qty: next })
+      // Exact qty can sit at 0 while placeholders remain (v3.65):
+      // keep the row so kinda is not deleted with the last exact piece.
+      var upd = await sb.from('bulk_list_items').update({ qty: Math.max(0, next) })
         .eq('list_id', op.list_id).eq('part', op.part).eq('colour', op.colour).eq('qty', row.qty)
         .select('part');
       if (upd.error) return upd;
       if (upd.data && upd.data.length) return { error: null };
     }
     // Zero rows: another device wrote between our read and write.
+  }
+  return { error: { message: 'sync contention — will retry' } };
+}
+
+// Kinda delta for a set lot: same compare-and-swap as found counts.
+// Missing column = local-only mode: report success so the op drains
+// and found-count ops behind it are never blocked.
+async function applyKindaPartDelta(op) {
+  if (kindaCloudAvailable === false) return { error: null };
+  for (var attempt = 0; attempt < 8; attempt++) {
+    var sel = await sb.from('set_parts').select('qty_remaining,qty_needed,kinda_qty')
+      .eq('user_set_id', op.user_set_id).eq('part_key', op.part_key);
+    if (sel.error) {
+      if (isKindaColumnMissing(sel.error)) { kindaCloudAvailable = false; return { error: null }; }
+      return sel;
+    }
+    kindaCloudAvailable = true;
+    var row = sel.data && sel.data[0];
+    if (!row) {
+      return sb.from('set_parts').upsert([op.row], { onConflict: 'user_set_id,part_key' });
+    }
+    var cur = typeof row.kinda_qty === 'number' ? Math.max(0, row.kinda_qty) : 0;
+    var cap = (typeof row.qty_needed === 'number' && row.qty_needed > 0) ? row.qty_needed : (op.row.qty_needed || cur);
+    var next = Math.max(0, Math.min(cap, cur + op.delta));
+    if (next === cur) return { error: null };
+    var upd = await sb.from('set_parts').update({ kinda_qty: next })
+      .eq('user_set_id', op.user_set_id).eq('part_key', op.part_key).eq('kinda_qty', row.kinda_qty)
+      .select('part_key');
+    if (upd.error) {
+      if (isKindaColumnMissing(upd.error)) { kindaCloudAvailable = false; return { error: null }; }
+      return upd;
+    }
+    if (upd.data && upd.data.length) return { error: null };
+  }
+  return { error: { message: 'sync contention — will retry' } };
+}
+
+// Kinda delta for a bulk-list row. The row may exist only to hold
+// placeholders (qty 0); a decrement to 0/0 deletes it.
+async function applyKindaBulkDelta(op) {
+  if (kindaCloudAvailable === false) return { error: null };
+  for (var attempt = 0; attempt < 8; attempt++) {
+    var sel = await sb.from('bulk_list_items').select('qty,kinda_qty')
+      .eq('list_id', op.list_id).eq('part', op.part).eq('colour', op.colour);
+    if (sel.error) {
+      if (isKindaColumnMissing(sel.error)) { kindaCloudAvailable = false; return { error: null }; }
+      return sel;
+    }
+    kindaCloudAvailable = true;
+    var row = sel.data && sel.data[0];
+    if (!row) {
+      if (op.delta <= 0) return { error: null };
+      return sb.from('bulk_list_items').upsert([{
+        list_id: op.list_id, part: op.part, colour: op.colour,
+        qty: op.qty || 0, kinda_qty: Math.max(0, op.delta)
+      }], { onConflict: 'list_id,part,colour' });
+    }
+    var cur = typeof row.kinda_qty === 'number' ? Math.max(0, row.kinda_qty) : 0;
+    var next = Math.max(0, cur + op.delta);
+    if (next === cur) return { error: null };
+    if (next === 0 && !(row.qty > 0)) {
+      var del = await sb.from('bulk_list_items').delete()
+        .eq('list_id', op.list_id).eq('part', op.part).eq('colour', op.colour).eq('kinda_qty', row.kinda_qty)
+        .select('part');
+      if (del.error) return del;
+      if (del.data && del.data.length) return { error: null };
+    } else {
+      var upd = await sb.from('bulk_list_items').update({ kinda_qty: next })
+        .eq('list_id', op.list_id).eq('part', op.part).eq('colour', op.colour).eq('kinda_qty', row.kinda_qty)
+        .select('part');
+      if (upd.error) {
+        if (isKindaColumnMissing(upd.error)) { kindaCloudAvailable = false; return { error: null }; }
+        return upd;
+      }
+      if (upd.data && upd.data.length) return { error: null };
+    }
   }
   return { error: { message: 'sync contention — will retry' } };
 }
@@ -625,15 +919,24 @@ async function processOutbox() {
   syncing = true;
   updateSyncStatus();
   try {
-    while (box.length) {
+    var attemptsLeft = box.length; // each queued op gets one try per run
+    while (box.length && attemptsLeft-- > 0) {
       var op = box[0];
       var res;
       if (op.kind === 'partDelta') {
         res = await applyPartDelta(op);
+      } else if (op.kind === 'kindaPartDelta') {
+        res = await applyKindaPartDelta(op);
       } else if (op.kind === 'bulkPartDelta') {
         res = await applyBulkDelta(op);
+      } else if (op.kind === 'kindaBulkDelta') {
+        res = await applyKindaBulkDelta(op);
       } else if (op.kind === 'bulkPart') {
         res = await sb.from('bulk_list_items').upsert([op.row], { onConflict: 'list_id,part,colour' });
+        if (res.error && isKindaColumnMissing(res.error)) {
+          kindaCloudAvailable = false;
+          res = await sb.from('bulk_list_items').upsert(stripKindaQty([op.row]), { onConflict: 'list_id,part,colour' });
+        } else if (!res.error && op.row && 'kinda_qty' in op.row) kindaCloudAvailable = true;
       } else if (op.kind === 'bulkPartDelete') {
         res = await sb.from('bulk_list_items').delete().eq('list_id', op.list_id).eq('part', op.part).eq('colour', op.colour);
       } else if (op.kind === 'bulkListDelete') {
@@ -642,8 +945,21 @@ async function processOutbox() {
       } else {
         var rows = op.kind === 'bulk' ? op.rows : [op.row];
         res = await sb.from('set_parts').upsert(rows, { onConflict: 'user_set_id,part_key' });
+        if (res.error && isKindaColumnMissing(res.error)) {
+          kindaCloudAvailable = false;
+          res = await sb.from('set_parts').upsert(stripKindaQty(rows), { onConflict: 'user_set_id,part_key' });
+        } else if (!res.error && rows[0] && 'kinda_qty' in rows[0]) kindaCloudAvailable = true;
       }
-      if (res.error) break; // leave the rest queued; retry later
+      if (res.error) {
+        // A stuck kinda op must never block found-count sync (v3.65):
+        // rotate it to the back and keep draining the rest this run.
+        if (op.kind === 'kindaPartDelta' || op.kind === 'kindaBulkDelta') {
+          box.push(box.shift());
+          saveOutbox(box);
+          continue;
+        }
+        break; // leave the rest queued; retry later
+      }
       box.shift();
       saveOutbox(box);
     }
@@ -708,7 +1024,11 @@ async function createCloudSet(meta) {
 }
 
 async function fetchCloudParts(userSetId) {
-  var res = await sb.from('set_parts').select('part_key,qty_remaining').eq('user_set_id', userSetId);
+  var res = await sb.from('set_parts').select('part_key,qty_remaining,kinda_qty').eq('user_set_id', userSetId);
+  if (res.error && isKindaColumnMissing(res.error)) {
+    kindaCloudAvailable = false;
+    res = await sb.from('set_parts').select('part_key,qty_remaining').eq('user_set_id', userSetId);
+  } else if (!res.error) kindaCloudAvailable = true;
   if (res.error) { console.warn('set_parts fetch failed', res.error); return null; }
   return res.data || [];
 }
@@ -716,8 +1036,12 @@ async function fetchCloudParts(userSetId) {
 async function uploadAllParts(userSetId, setNum, counts) {
   var inv = getInventory(setNum);
   if (!inv) return false;
-  var rows = inv.items.map(function (it) { return partRow(userSetId, it, counts[it.id]); });
+  var rows = inv.items.map(function (it) { return partRow(userSetId, it, counts[it.id], setNum); });
   var res = await sb.from('set_parts').upsert(rows, { onConflict: 'user_set_id,part_key' });
+  if (res.error && isKindaColumnMissing(res.error)) {
+    kindaCloudAvailable = false;
+    res = await sb.from('set_parts').upsert(stripKindaQty(rows), { onConflict: 'user_set_id,part_key' });
+  } else if (!res.error) kindaCloudAvailable = true;
   if (res.error) { console.warn('set_parts upload failed', res.error); return false; }
   return true;
 }
@@ -770,6 +1094,7 @@ async function ensureCloudSet(meta) {
       });
       remainingBySet[meta.set_num] = map;
       saveCounts(meta.set_num, map);
+      adoptCloudKinda(meta, rows, !firstContact);
       if (firstContact) {
         await uploadAllParts(userSetId, meta.set_num, map);
         var ids2 = cloudIds();
@@ -876,6 +1201,50 @@ function pendingOutboxKeys(userSetId) {
   return keys;
 }
 
+function pendingKindaKeys(userSetId) {
+  var keys = {};
+  outbox().forEach(function (op) {
+    if (op.user_set_id === userSetId && op.kind === 'kindaPartDelta' && op.part_key) keys[op.part_key] = true;
+  });
+  return keys;
+}
+// Adopt cloud kinda_qty into the local map. Rows without the column
+// (pre-migration fallback select) leave local data untouched. The
+// first successful read merges max(local, cloud) and queues the
+// difference up, so placeholders recorded before the migration are
+// uploaded instead of wiped; later reads are cloud-wins except lots
+// with a pending kinda delta. Returns lots whose raw kinda changed.
+function adoptCloudKinda(meta, rows, queueDiffs) {
+  var inv = getInventory(meta.set_num);
+  if (!inv || !rows.some(function (r) { return 'kinda_qty' in r; })) return [];
+  var seenKey = 'bf:kindaCloudSeen:' + meta.set_num;
+  var firstRead = !LS.get(seenKey, false);
+  var pending = pendingKindaKeys(meta.user_set_id);
+  var local = loadKinda(meta.set_num);
+  var changed = [];
+  rows.forEach(function (r) {
+    var lot = null;
+    inv.items.forEach(function (it) { if (it.id === r.part_key) lot = it; });
+    if (!lot || pending[r.part_key]) return;
+    var cloud = typeof r.kinda_qty === 'number' ? Math.max(0, Math.floor(r.kinda_qty)) : 0;
+    var mine = local[r.part_key] || 0;
+    if (firstRead && mine > cloud) {
+      if (queueDiffs) {
+        var copy = {}; for (var k in lot) copy[k] = lot[k]; copy.setKey = meta.set_num;
+        enqueueKindaPartSync(meta, copy, mine - cloud);
+      }
+      return;
+    }
+    if (mine !== cloud) {
+      if (cloud > 0) local[r.part_key] = cloud; else delete local[r.part_key];
+      changed.push(lot);
+    }
+  });
+  saveKinda(meta.set_num);
+  LS.set(seenKey, true);
+  return changed;
+}
+
 // Pull one set's cloud counts and adopt them (except pending lots).
 // Returns true when something on screen changed. A remote event that
 // lands while a pull is in flight is not dropped (v3.63): it marks
@@ -918,9 +1287,12 @@ async function pullRemoteCounts(meta) {
     inv.items.forEach(function (it) {
       if (current[it.id] !== map[it.id]) changedLots.push(it);
     });
-    if (!changedLots.length) return false;
     remainingBySet[meta.set_num] = map;
     saveCounts(meta.set_num, map);
+    adoptCloudKinda(meta, rows, true).forEach(function (lot) {
+      if (changedLots.indexOf(lot) < 0) changedLots.push(lot);
+    });
+    if (!changedLots.length) return false;
     if (selectedKeys.indexOf(meta.set_num) >= 0 && !bulkViewId) {
       // Update the changed cards in place (v3.63). A full re-render
       // per remote tap reset the scroll position and the card chunks,
@@ -1128,14 +1500,22 @@ async function createCloudBulkList(list) {
   return res.data.id;
 }
 async function fetchCloudBulkItems(cloudListId) {
-  var res = await sb.from('bulk_list_items').select('part,colour,qty').eq('list_id', cloudListId);
+  var res = await sb.from('bulk_list_items').select('part,colour,qty,kinda_qty').eq('list_id', cloudListId);
+  if (res.error && isKindaColumnMissing(res.error)) {
+    kindaCloudAvailable = false;
+    res = await sb.from('bulk_list_items').select('part,colour,qty').eq('list_id', cloudListId);
+  } else if (!res.error) kindaCloudAvailable = true;
   if (res.error) { console.warn('bulk_list_items fetch failed', res.error); return null; }
   return res.data || [];
 }
 async function uploadBulkItems(cloudListId, list) {
-  var rows = (list.parts || []).map(function (p) { return { list_id: cloudListId, part: p.part, colour: p.colour, qty: p.qty }; });
+  var rows = (list.parts || []).map(function (p) { return { list_id: cloudListId, part: p.part, colour: p.colour, qty: p.qty, kinda_qty: p.kinda || 0 }; });
   if (!rows.length) return true;
   var res = await sb.from('bulk_list_items').upsert(rows, { onConflict: 'list_id,part,colour' });
+  if (res.error && isKindaColumnMissing(res.error)) {
+    kindaCloudAvailable = false;
+    res = await sb.from('bulk_list_items').upsert(stripKindaQty(rows), { onConflict: 'list_id,part,colour' });
+  } else if (!res.error) kindaCloudAvailable = true;
   if (res.error) { console.warn('bulk_list_items upload failed', res.error); return false; }
   return true;
 }
@@ -1175,23 +1555,56 @@ function pendingBulkKeys(cloudListId) {
   }
   return keys;
 }
+function pendingBulkKindaKeys(cloudListId) {
+  var keys = {};
+  outbox().forEach(function (op) {
+    if (op.list_id === cloudListId && op.kind === 'kindaBulkDelta') keys[op.part + '|' + op.colour] = true;
+  });
+  return keys;
+}
 function bulkRowKey(p) { return p.part + '|' + p.colour; }
 function cloudItemsToParts(rows) {
-  return (rows || []).map(function (r) { return { part: r.part, name: '', colour: r.colour, qty: r.qty, img: bulkPartImg(r.part, r.colour) }; });
+  return (rows || []).map(function (r) {
+    return { part: r.part, name: '', colour: r.colour, qty: r.qty, kinda: typeof r.kinda_qty === 'number' ? Math.max(0, r.kinda_qty) : 0, img: bulkPartImg(r.part, r.colour) };
+  }).filter(function (p) { return p.qty > 0 || p.kinda > 0; });
 }
 // Adopt cloud rows into a local list, keeping pending local rows.
+// Kinda (v3.65): pre-migration rows carry no kinda_qty, so local
+// placeholders are preserved; the first read with the column merges
+// max(local, cloud) and queues the difference up (pre-migration
+// placeholders upload instead of being wiped); later reads are
+// cloud-wins except rows with a pending kinda delta.
 function adoptBulkItems(list, rows, pending) {
   var local = {};
   (list.parts || []).forEach(function (p) { local[bulkRowKey(p)] = p; });
+  var hasKinda = (rows || []).some(function (r) { return 'kinda_qty' in r; });
+  var seenKey = 'bf:kindaBulkCloudSeen:' + list.id;
+  var firstRead = hasKinda && !LS.get(seenKey, false);
+  var pendingKinda = pendingBulkKindaKeys(bulkCloudIdFor(list));
   var byKey = {};
-  cloudItemsToParts(rows).forEach(function (p) { byKey[bulkRowKey(p)] = p; });
+  cloudItemsToParts(rows).forEach(function (p) {
+    var k = bulkRowKey(p);
+    var mine = local[k];
+    if (mine && mine.name) p.name = mine.name;
+    if (!hasKinda) p.kinda = mine ? (mine.kinda || 0) : 0;
+    else if (pendingKinda[k] && mine) p.kinda = mine.kinda || 0;
+    else if (firstRead && mine && (mine.kinda || 0) > p.kinda) {
+      enqueueBulkKindaSync(list, p.part, p.colour, (mine.kinda || 0) - p.kinda, p.qty);
+      p.kinda = mine.kinda || 0;
+    }
+    byKey[k] = p;
+  });
   Object.keys(pending).forEach(function (k) { if (local[k]) byKey[k] = local[k]; });
+  Object.keys(local).forEach(function (k) {
+    if (!byKey[k] && !(local[k].qty > 0) && (local[k].kinda || 0) > 0) byKey[k] = local[k];
+  });
+  if (hasKinda) LS.set(seenKey, true);
   var next = Object.keys(byKey).map(function (k) { return byKey[k]; });
   var changed = (list.parts || []).length !== next.length;
   if (!changed) {
     var before = {};
-    (list.parts || []).forEach(function (p) { before[bulkRowKey(p)] = p.qty; });
-    next.forEach(function (p) { if (before[bulkRowKey(p)] !== p.qty) changed = true; });
+    (list.parts || []).forEach(function (p) { before[bulkRowKey(p)] = p.qty + '|' + (p.kinda || 0); });
+    next.forEach(function (p) { if (before[bulkRowKey(p)] !== p.qty + '|' + (p.kinda || 0)) changed = true; });
   }
   if (!changed) return false;
   list.parts = next;
@@ -1259,11 +1672,14 @@ async function refreshBulkListsFromCloud() {
         var rows = await fetchCloudBulkItems(row.id);
         if (rows) {
           var merged = {};
-          (sameName.parts || []).forEach(function (p) { merged[bulkRowKey(p)] = { part: p.part, name: p.name || '', colour: p.colour, qty: p.qty, img: p.img || bulkPartImg(p.part, p.colour) }; });
+          (sameName.parts || []).forEach(function (p) { merged[bulkRowKey(p)] = { part: p.part, name: p.name || '', colour: p.colour, qty: p.qty, kinda: p.kinda || 0, img: p.img || bulkPartImg(p.part, p.colour) }; });
           rows.forEach(function (r) {
             var k = r.part + '|' + r.colour;
-            if (!merged[k]) merged[k] = { part: r.part, name: '', colour: r.colour, qty: r.qty, img: bulkPartImg(r.part, r.colour) };
-            else if (r.qty > merged[k].qty) merged[k].qty = r.qty;
+            if (!merged[k]) merged[k] = { part: r.part, name: '', colour: r.colour, qty: r.qty, kinda: typeof r.kinda_qty === 'number' ? r.kinda_qty : 0, img: bulkPartImg(r.part, r.colour) };
+            else {
+              if (r.qty > merged[k].qty) merged[k].qty = r.qty;
+              if (typeof r.kinda_qty === 'number' && r.kinda_qty > (merged[k].kinda || 0)) merged[k].kinda = r.kinda_qty;
+            }
           });
           sameName.parts = Object.keys(merged).map(function (k) { return merged[k]; });
           saveBulkLists();
@@ -1369,13 +1785,23 @@ function enqueueBulkPartSync(list, part, colour, delta) {
   var cloudId = bulkCloudIdFor(list);
   if (!cloudId) return; // no cloud row yet; the next login/open uploads the whole list
   if (delta) {
-    enqueueSync({ kind: 'bulkPartDelta', list_id: cloudId, part: part, colour: colour, delta: delta });
+    var cur = null;
+    (list.parts || []).forEach(function (x) { if (x.part === part && x.colour === colour) cur = x; });
+    enqueueSync({ kind: 'bulkPartDelta', list_id: cloudId, part: part, colour: colour, delta: delta, kinda_qty: cur ? (cur.kinda || 0) : 0 });
     return;
   }
   var p = null;
   (list.parts || []).forEach(function (x) { if (x.part === part && x.colour === colour) p = x; });
-  if (p) enqueueSync({ kind: 'bulkPart', list_id: cloudId, row: { list_id: cloudId, part: part, colour: colour, qty: p.qty } });
+  if (p) enqueueSync({ kind: 'bulkPart', list_id: cloudId, row: { list_id: cloudId, part: part, colour: colour, qty: p.qty, kinda_qty: p.kinda || 0 } });
   else enqueueSync({ kind: 'bulkPartDelete', list_id: cloudId, part: part, colour: colour });
+}
+
+function enqueueBulkKindaSync(list, part, colour, delta, qty) {
+  if (!user || !sb || !delta) return;
+  if (kindaCloudAvailable === false) return;
+  var cloudId = bulkCloudIdFor(list);
+  if (!cloudId) return;
+  enqueueSync({ kind: 'kindaBulkDelta', list_id: cloudId, part: part, colour: colour, delta: delta, qty: qty || 0 });
 }
 
 /* ---------- Confirm modal ----------
@@ -3788,6 +4214,18 @@ function buildCard(item) {
   var card = el('article', 'card' + (rem === 0 ? ' done' : ''));
   card.dataset.key = cardKeyFor(item);
   viewRenderedKeys[card.dataset.key] = true;
+  if (kindaOn) {
+    var kst = kindaStateFor(item);
+    if (kst.covered) card.classList.add('kinda-covered');
+    if (kst.kinda > 0) {
+      var badge = el('button', 'kinda-badge' + (kst.covered ? ' kinda-badge-covered' : ''), kst.badge);
+      badge.type = 'button';
+      badge.disabled = !kst.covered;
+      badge.setAttribute('aria-label', kst.covered ? 'Covered by kinda — tap to accept placeholders' : kst.badge);
+      badge.addEventListener('click', function () { confirmAcceptKinda(item); });
+      card.appendChild(badge);
+    }
+  }
 
   // v3.43 — hold a card to Bottom it into Find later (or take it back
   // out). The hold must cancel on any real movement: the v3.30
@@ -3872,13 +4310,13 @@ function buildCard(item) {
     card.appendChild(nm);
   }
 
-  var counter = el('div', 'counter');
-  var minus = el('button', null, '−');
+  var counter = el('div', 'counter' + (kindaOn ? ' counter-kinda' : ''));
+  var minus = el('button', 'counter-minus', '−');
   minus.type = 'button';
   minus.setAttribute('aria-label', 'One fewer still needed');
   minus.disabled = rem === 0;
   minus.addEventListener('click', function () { onFoundTap(item); });
-  var plus = el('button', null, '+');
+  var plus = el('button', 'counter-plus', '+');
   plus.type = 'button';
   plus.setAttribute('aria-label', 'Undo one found piece');
   plus.disabled = rem === item.qty;
@@ -3886,7 +4324,23 @@ function buildCard(item) {
   var left = el('span', 'left', leftText(item));
   counter.appendChild(minus);
   counter.appendChild(left);
-  counter.appendChild(plus);
+  if (kindaOn) {
+    var stack = el('div', 'counter-plus-stack');
+    var kindaBtn = el('button', 'kinda-btn', '≈+');
+    kindaBtn.type = 'button';
+    kindaBtn.setAttribute('aria-label', 'Found a semi-correct placeholder piece (hold to remove one)');
+    kindaBtn.title = 'Kinda: semi-correct piece found — hold to remove one';
+    var kst2 = kindaStateFor(item);
+    kindaBtn.disabled = kst2.left === 0;
+    attachKindaPress(kindaBtn,
+      function () { changeKinda(item, +1); },
+      function () { changeKinda(item, -1); });
+    stack.appendChild(kindaBtn);
+    stack.appendChild(plus);
+    counter.appendChild(stack);
+  } else {
+    counter.appendChild(plus);
+  }
   card.appendChild(counter);
   return card;
 }
@@ -3977,7 +4431,7 @@ function setRemForPart(setKey, lot) {
 }
 
 // One tap: device first, cloud second. Never wipes local on sync failure.
-function changeRemaining(item, delta) {
+function changeRemaining(item, delta, opts) {
   if (item.merged) {
     // A merged card has no lot of its own: minus routes through the
     // hunting preference / chooser, plus undoes the most recent find.
@@ -3993,7 +4447,7 @@ function changeRemaining(item, delta) {
   // which plays the minikit jingle instead, so the two never overlap.
   // Completion is per lot in its own set: the same part does not need
   // to be finished in the other sets.
-  if (delta < 0) { if (next === 0) playMinikitSound(); else playStudSound(); }
+  if (delta < 0 && !(opts && opts.silent)) { if (next === 0) playMinikitSound(); else playStudSound(); }
   if (!remainingBySet[item.setKey]) remainingBySet[item.setKey] = {};
   remainingBySet[item.setKey][item.id] = next;
   saveCounts(item.setKey, remainingBySet[item.setKey]);
@@ -4158,9 +4612,31 @@ function updateOneCard(item) {
   card.classList.toggle('done', rem === 0);
   var left = card.querySelector('.left');
   if (left) left.textContent = leftText(view);
-  var btns = card.querySelectorAll('.counter button');
-  if (btns[0]) btns[0].disabled = rem === 0;
-  if (btns[1]) btns[1].disabled = rem === view.qty;
+  var minusBtn = card.querySelector('.counter-minus');
+  var plusBtn = card.querySelector('.counter-plus');
+  if (minusBtn) minusBtn.disabled = rem === 0;
+  if (plusBtn) plusBtn.disabled = rem === view.qty;
+  if (kindaOn) {
+    var kst = kindaStateFor(view);
+    card.classList.toggle('kinda-covered', kst.covered);
+    var kindaBtn = card.querySelector('.kinda-btn');
+    if (kindaBtn) kindaBtn.disabled = kst.left === 0;
+    var badge = card.querySelector('.kinda-badge');
+    if (kst.kinda > 0) {
+      if (!badge) {
+        badge = el('button', 'kinda-badge', kst.badge);
+        badge.type = 'button';
+        badge.addEventListener('click', function () { confirmAcceptKinda(view); });
+        card.appendChild(badge);
+      }
+      badge.textContent = kst.badge;
+      badge.disabled = !kst.covered;
+      badge.classList.toggle('kinda-badge-covered', kst.covered);
+      badge.setAttribute('aria-label', kst.covered ? 'Covered by kinda — tap to accept placeholders' : kst.badge);
+    } else if (badge && badge.parentNode) {
+      badge.parentNode.removeChild(badge);
+    } else if (badge && badge.remove) badge.remove();
+  }
   // If the tap moved the card out of the active filter, hide it.
   if (!cardMatches(view)) card.style.display = 'none';
 }
@@ -4231,6 +4707,9 @@ async function deleteSet(meta) {
   sets = sets.filter(function (s) { return (s.key || s.set_num) !== key; });
   saveLocalSets(sets);
   LS.remove(countsKey(setNum));
+  LS.remove(kindaKey(setNum));
+  LS.remove('bf:kindaCloudSeen:' + setNum);
+  delete kindaBySet[setNum];
   LS.remove(instrPosKey(setNum));
   var ids = cloudIds();
   if (ids[setNum]) { delete ids[setNum]; saveCloudIds(ids); }
@@ -4625,6 +5104,7 @@ function deleteBulkList(id) {
   var cloudId = bulkCloudIds()[id];
   bulkLists = bulkLists.filter(function (l) { return l.id !== id; });
   saveBulkLists();
+  LS.remove('bf:kindaBulkCloudSeen:' + id);
   if (cloudId) {
     var ids = bulkCloudIds();
     delete ids[id];
@@ -4691,15 +5171,58 @@ function bulkListQty(list, part, colour) {
   (list.parts || []).forEach(function (p) { if (p.part === part && p.colour === colour) n += p.qty; });
   return n;
 }
+// Bulk-row kinda (v3.65): placeholders sit beside the exact scanned
+// qty on the same row. A bulk list has no "left" target, so the
+// badge reads "N kinda" and tapping it accepts them into qty; an
+// exact scan/+ replaces one placeholder, like a real find on a set.
+function changeBulkKinda(list, p, delta) {
+  if (!kindaOn || !list || !p || !delta) return false;
+  var before = p.kinda || 0;
+  var next = Math.max(0, before + delta);
+  if (next === before) return false;
+  p.kinda = next;
+  saveBulkLists();
+  enqueueBulkKindaSync(list, p.part, p.colour, next - before, p.qty);
+  renderBulkLists();
+  if (bulkViewId === list.id) renderBulkViewPreservingScroll();
+  return true;
+}
+function acceptBulkKinda(list, p) {
+  var n = p.kinda || 0;
+  if (!n) return false;
+  p.kinda = 0;
+  p.qty += n;
+  saveBulkLists();
+  enqueueBulkPartSync(list, p.part, p.colour, n);
+  enqueueBulkKindaSync(list, p.part, p.colour, -n, p.qty);
+  renderBulkLists();
+  if (bulkViewId === list.id) renderBulkViewPreservingScroll();
+  return true;
+}
+function confirmAcceptBulkKinda(list, p) {
+  var n = p.kinda || 0;
+  if (!n) return;
+  showConfirm({
+    title: 'Accept placeholders?',
+    message: 'Count ' + n + ' semi-correct piece' + (n === 1 ? '' : 's') + ' as exact ' + p.part + ' ' + p.colour + '?',
+    confirmLabel: 'Accept placeholders',
+    danger: false,
+    onConfirm: function () { acceptBulkKinda(list, p); }
+  });
+}
 function addScannedPart(listId, part, name, colour) {
   var list = findBulkList(listId);
   if (!list) return null;
   var ex = null;
   list.parts.forEach(function (p) { if (p.part === part && p.colour === colour) ex = p; });
-  if (ex) ex.qty++;
-  else list.parts.push({ part: part, name: name || '', colour: colour, qty: 1, img: bulkPartImg(part, colour) });
+  var replacedKinda = 0;
+  if (ex) {
+    ex.qty++;
+    if ((ex.kinda || 0) > 0) { ex.kinda--; replacedKinda = 1; }
+  } else list.parts.push({ part: part, name: name || '', colour: colour, qty: 1, kinda: 0, img: bulkPartImg(part, colour) });
   saveBulkLists();
   enqueueBulkPartSync(list, part, colour, 1);
+  if (replacedKinda) enqueueBulkKindaSync(list, part, colour, -1, ex.qty);
   renderBulkLists();
   return list;
 }
@@ -4711,7 +5234,8 @@ function removeScannedPart(listId, part, colour, n, skipView) {
     var p = list.parts[i];
     if (p.part === part && p.colour === colour) {
       p.qty -= n;
-      if (p.qty <= 0) list.parts.splice(i, 1);
+      if (p.qty <= 0 && (p.kinda || 0) > 0) p.qty = 0; // placeholder-only row stays
+      else if (p.qty <= 0) list.parts.splice(i, 1);
       break;
     }
   }
@@ -4724,14 +5248,21 @@ function removeScannedPart(listId, part, colour, n, skipView) {
   // view re-render — closing the optimizer re-renders the list.
   if (bulkViewId === listId && !skipView) renderBulkListView();
 }
-function setScannedQty(listId, part, colour, qty) {
+function setScannedQty(listId, part, colour, qty, forceDelete) {
   var list = findBulkList(listId);
   if (!list) return;
   for (var i = 0; i < list.parts.length; i++) {
     var p = list.parts[i];
     if (p.part === part && p.colour === colour) {
-      if (qty <= 0) list.parts.splice(i, 1);
-      else p.qty = qty;
+      if (qty <= 0 && (p.kinda || 0) > 0 && !forceDelete) p.qty = 0;
+      else if (qty <= 0) list.parts.splice(i, 1);
+      else {
+        // Exact pieces arriving replace placeholders one-for-one.
+        // The absolute sync row carries the new kinda_qty, so no
+        // separate kinda delta is queued here (it would double-count).
+        if (qty > p.qty && (p.kinda || 0) > 0) p.kinda = Math.max(0, p.kinda - (qty - p.qty));
+        p.qty = qty;
+      }
       break;
     }
   }
@@ -4760,8 +5291,10 @@ function setScannedColour(listId, part, oldColour, newColour) {
   });
   if (!row) return;
   var movedQty = row.qty;
+  var movedKinda = row.kinda || 0;
   if (other) {
     other.qty += row.qty;
+    other.kinda = (other.kinda || 0) + movedKinda;
     list.parts.splice(list.parts.indexOf(row), 1);
   } else {
     row.colour = newColour;
@@ -4772,8 +5305,13 @@ function setScannedColour(listId, part, oldColour, newColour) {
   // A merge adds the moved pieces as a delta (v3.63) so a scan of the
   // new colour landing at the same moment isn't overwritten; a plain
   // rename stays absolute.
-  if (other) enqueueBulkPartSync(list, part, newColour, movedQty);
-  else enqueueBulkPartSync(list, part, newColour);
+  if (other) {
+    enqueueBulkPartSync(list, part, newColour, movedQty);
+    if (movedKinda) {
+      enqueueBulkKindaSync(list, part, oldColour, -movedKinda, 0);
+      enqueueBulkKindaSync(list, part, newColour, movedKinda, other.qty);
+    }
+  } else enqueueBulkPartSync(list, part, newColour);
   renderBulkLists();
   if (bulkViewId === listId) renderBulkListView();
 }
@@ -4845,7 +5383,7 @@ function closeBulkView() {
 }
 
 function buildBulkRow(list, p) {
-  var row = el('div', 'bulk-row');
+  var row = el('div', 'bulk-row' + (kindaOn && (p.kinda || 0) > 0 ? ' kinda-covered' : ''));
   // Rows stored before the colour map grew (v3.37) may carry no img
   // — resolve it at render time instead of showing no photo.
   var imgUrl = p.img || bulkPartImg(p.part, p.colour);
@@ -4876,6 +5414,13 @@ function buildBulkRow(list, p) {
   colourSel.addEventListener('change', function () { setScannedColour(list.id, p.part, p.colour, colourSel.value); });
   sub.appendChild(colourSel);
   text.appendChild(sub);
+  if (kindaOn && (p.kinda || 0) > 0) {
+    var kbadge = el('button', 'kinda-badge bulk-kinda-badge', (p.kinda || 0) + ' kinda');
+    kbadge.type = 'button';
+    kbadge.setAttribute('aria-label', (p.kinda || 0) + ' kinda placeholders — tap to accept');
+    kbadge.addEventListener('click', function () { confirmAcceptBulkKinda(list, p); });
+    text.appendChild(kbadge);
+  }
   row.appendChild(text);
   var minus = el('button', 'build-step-btn', '−');
   minus.type = 'button';
@@ -4887,11 +5432,25 @@ function buildBulkRow(list, p) {
   plus.type = 'button';
   plus.setAttribute('aria-label', 'One more ' + p.part + ' ' + p.colour);
   plus.addEventListener('click', function () { setScannedQty(list.id, p.part, p.colour, p.qty + 1); });
-  row.appendChild(plus);
+  if (kindaOn) {
+    var stack = el('div', 'bulk-plus-stack');
+    var kindaBtn = el('button', 'kinda-btn bulk-kinda-btn', '≈+');
+    kindaBtn.type = 'button';
+    kindaBtn.setAttribute('aria-label', 'Found a semi-correct placeholder ' + p.part + ' ' + p.colour + ' (hold to remove one)');
+    kindaBtn.title = 'Kinda: semi-correct piece found — hold to remove one';
+    attachKindaPress(kindaBtn,
+      function () { changeBulkKinda(list, p, +1); },
+      function () { changeBulkKinda(list, p, -1); });
+    stack.appendChild(kindaBtn);
+    stack.appendChild(plus);
+    row.appendChild(stack);
+  } else {
+    row.appendChild(plus);
+  }
   var del = el('button', 'set-del-btn', '×');
   del.type = 'button';
   del.setAttribute('aria-label', 'Remove ' + p.part + ' ' + p.colour);
-  del.addEventListener('click', function () { setScannedQty(list.id, p.part, p.colour, 0); });
+  del.addEventListener('click', function () { setScannedQty(list.id, p.part, p.colour, 0, true); });
   row.appendChild(del);
   return row;
 }
@@ -7705,6 +8264,13 @@ function bindEvents() {
   $('colsMinusBtn').addEventListener('click', function () { setCols(getCols(colsBand()) - 1); });
   $('colsPlusBtn').addEventListener('click', function () { setCols(getCols(colsBand()) + 1); });
   $('colsInput').addEventListener('change', function (e) { setCols(e.target.value); });
+  var kindaBtn = $('kindaToggleBtn');
+  if (kindaBtn) {
+    kindaBtn.textContent = '≈ Kinda placeholders: ' + (kindaOn ? 'On' : 'Off');
+    kindaBtn.setAttribute('aria-checked', kindaOn ? 'true' : 'false');
+    kindaBtn.classList.toggle('kinda-toggle-on', kindaOn);
+    kindaBtn.addEventListener('click', function () { setKindaOn(!kindaOn); });
+  }
   // Resizing across the phone/laptop boundary switches which saved
   // value the grid (and the control) shows.
   window.addEventListener('resize', applyCols);
