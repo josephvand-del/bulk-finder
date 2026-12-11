@@ -89,6 +89,15 @@ const fixtureInv10305 = {
     { id: "614126-6141-White", qty: 2, dim: "1 × 1 studs", colour: "White", any: false, tier: 1, cat: "Small pieces", img: "https://example.test/614126.jpg", name: "Tile 1 x 1" },
   ],
 };
+// v3.61 — the screenshot case: 8961-1 needs 4x 6141 any colour (pictured
+// Black); this set needs 11x 6141 Black. One card, grand total 15.
+const fixtureInv10307 = {
+  set: "10307-1 Test Set 3", lots: 1, pieces: 11,
+  tiers: { 1: "MOST LIKELY IN BULK", 2: "MEDIUM — WORTH A DIG", 3: "LEAST LIKELY IN BULK" },
+  items: [
+    { id: "614126-6141-Black", qty: 11, dim: "1 × 1 studs", colour: "Black", any: false, tier: 1, cat: "Small pieces", img: "https://example.test/614126.jpg", name: "Plate Round 1 x 1 with Solid Stud" },
+  ],
+};
 const fixtureInvMoc = {
   set: "MOC-264975 UCS AT TE Minifig Scale W Interior", lots: 2, pieces: 5,
   tiers: { 1: "MOST LIKELY IN BULK", 2: "MEDIUM — WORTH A DIG", 3: "LEAST LIKELY IN BULK" },
@@ -1526,6 +1535,74 @@ async function main() {
   check("merge: single set shows every lot", sandbox.viewList().length, 138);
   check("merge: the two 62462 lots stay separate in one set", sandbox.viewList().filter((it) => sandbox.partKeyOf(it) === "62462|").length, 2);
   sandbox.statusFilter = prevMStatus; sandbox.typeFilter = prevMType; sandbox.colourFilter = prevMColour;
+
+  // v3.61 — an any-colour lot folds onto the colour card it pictures:
+  // 8961-1 needs 4x 6141 any colour (pictured Black); Test Set 3 needs
+  // 11x 6141 Black. One card, grand total 15, colour Black, and the
+  // name from the lot that has one. The mixed 62462 pair still merges
+  // into its own card, and its colour line is no longer blank.
+  const prev61Status = sandbox.statusFilter, prev61Type = sandbox.typeFilter, prev61Colour = sandbox.colourFilter;
+  sandbox.statusFilter = "all"; sandbox.typeFilter = "all"; sandbox.colourFilter = "all";
+  check("fold61: any lot groups under its pictured colour", sandbox.effectiveColour({ id: "614126-6141-Black", colour: "", any: true }), "Black");
+  check("fold61: colour lot groups under its own colour", sandbox.effectiveColour({ id: "614126-6141-Black", colour: "Black", any: false }), "Black");
+  sandbox.INVENTORIES["10307-1"] = fixtureInv10307;
+  if (!sandbox.findSet("10307-1")) {
+    sandbox.sets.push({ key: "10307-1", set_num: "10307-1", set_name: "Test Set 3", total_parts: 11, total_lots: 1, user_set_id: "us-10307" });
+    sandbox.saveLocalSets(sandbox.sets);
+  }
+  const counts8961d = fullCountsFor("8961-1"); counts8961d["614126-6141-Black"] = 1;
+  sandbox.LS.set("bf:counts:8961-1", counts8961d);
+  const counts10307 = fullCountsFor("10307-1"); counts10307["614126-6141-Black"] = 1;
+  sandbox.LS.set("bf:counts:10307-1", counts10307);
+  sandbox.LS.set("bf:huntPrefs", {});
+  sandbox.setSelected(["8961-1", "10307-1"]);
+  check("fold61: raw lots are still per-set", sandbox.items.length, 139);
+  const folded6141 = sandbox.viewList().find((it) => sandbox.partKeyOf(it) === "6141|Black");
+  check("fold61: one card for the folded piece", sandbox.viewList().filter((it) => sandbox.partKeyOf(it) === "6141|Black").length, 1);
+  check("fold61: grand total on the folded card", sandbox.leftText(folded6141), "2 of 15 left");
+  check("fold61: folded card carries the summed quantity", folded6141.qty, 15);
+  check("fold61: folded card shows the pictured colour", sandbox.displayColour(folded6141), "Black");
+  check("fold61: folded card takes the name", folded6141.name, "Plate Round 1 x 1 with Solid Stud");
+  const folded62462 = sandbox.viewList().find((it) => sandbox.partKeyOf(it) === "62462|Black");
+  check("fold61: mixed any pair still merges into one card", sandbox.viewList().filter((it) => sandbox.partKeyOf(it).indexOf("62462|") === 0).length, 1);
+  check("fold61: mixed any card shows a colour, not blank", sandbox.displayColour(folded62462), "Black");
+  check("fold61: mixed any card carries the summed quantity", folded62462.qty, 3);
+  // DOM: the folded card shows Black, the name, x15 and "2 of 15 left".
+  while (sandbox.viewPending.length) sandbox.renderNextChunk();
+  const foldedCard = findCard("merged|6141|Black");
+  check("fold61: folded card exists in the view", !!foldedCard, true);
+  check("fold61: folded card shows the colour", foldedCard.children.some((d) => d.className === "colour" && d.textContent === "Black"), true);
+  check("fold61: folded card shows the name", foldedCard.children.some((d) => d.className === "partname" && d.textContent === "Plate Round 1 x 1 with Solid Stud"), true);
+  check("fold61: folded card shows the summed quantity", foldedCard.children.some((d) => d.className === "qty" && d.textContent === "×15"), true);
+  check("fold61: folded card shows the grand total", foldedCard.children.find((d) => d.className === "counter").children.find((s) => s.className === "left").textContent, "2 of 15 left");
+  // Minus pops the chooser (both sets need it); the colour-constrained
+  // set lists first. Picking it completes that set's need, so the
+  // preference is spent at once.
+  sandbox.onFoundTap(folded6141);
+  check("fold61: minus with two sets pops the chooser", sandbox.huntChooser.hidden, false);
+  check("fold61: chooser lists one row per set", sandbox.huntChoiceList.children.length, 2);
+  check("fold61: chooser lists the colour set first", sandbox.huntChoiceList.children.map((b) => b.textContent), ["Test Set 3", "Crystal Sweeper"]);
+  check("fold61: chooser shows each set's need", sandbox.huntChoiceList.children.map((b) => b.children[0].textContent), ["needs 1", "needs 1"]);
+  sandbox.huntChoiceList.children[0].listeners.click[0](); // pick Test Set 3
+  check("fold61: chooser pick credits the first set", sandbox.remOf(sandbox.items.find((it) => it.id === "614126-6141-Black" && it.setKey === "10307-1")), 0);
+  check("fold61: preference spent once the set's need is complete", sandbox.LS.get("bf:huntPrefs", {}), {});
+  check("fold61: grand total moves with the find", sandbox.leftText(folded6141), "1 of 15 left");
+  // One set left needing it: the next minus goes straight there.
+  sandbox.onFoundTap(folded6141);
+  check("fold61: last set needing it credits directly", sandbox.huntChooser.hidden, true);
+  check("fold61: second find finishes the card", sandbox.leftText(folded6141), "✓ 0 of 15 — done");
+  // Plus undoes into the last set (Crystal Sweeper), not the first lot.
+  sandbox.changeRemaining(folded6141, +1);
+  check("fold61: plus undoes into the last set", sandbox.remOf(sandbox.items.find((it) => it.id === "614126-6141-Black" && it.setKey === "8961-1")), 1);
+  check("fold61: grand total moves back", sandbox.leftText(folded6141), "1 of 15 left");
+  // Leave no trace: later tests count the sets.
+  sandbox.sets = sandbox.sets.filter((s) => s.key !== "10307-1");
+  sandbox.saveLocalSets(sandbox.sets);
+  delete sandbox.INVENTORIES["10307-1"];
+  sandbox.LS.remove("bf:counts:10307-1");
+  sandbox.LS.set("bf:huntPrefs", {});
+  sandbox.setSelected(["8961-1"]);
+  sandbox.statusFilter = prev61Status; sandbox.typeFilter = prev61Type; sandbox.colourFilter = prev61Colour;
 
   // v3.30 batch: edge swipe, batched rendering, fast startup, first-set
   // start, long-press reorder.
@@ -3178,7 +3255,7 @@ async function main() {
   // v3.50: the sidebar footer shows the app version under Change
   // password, reading the same constant the header carries.
   check("version49: footer shows the app version", $("appVersion").textContent, "v" + sandbox.APP_VERSION);
-  check("version60: app version is 3.60", sandbox.APP_VERSION, "3.60");
+  check("version61: app version is 3.61", sandbox.APP_VERSION, "3.61");
   // Escape closes it the same way as X: back() first, hidden on popstate.
   const escBacksBefore = hist37.filter((c) => c[0] === "back").length;
   sandbox.document.listeners.keydown[0]({ key: "Escape" });

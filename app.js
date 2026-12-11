@@ -1,4 +1,4 @@
-/* Bulk Finder v3.49 — multi-set LEGO bulk-hunt tracker.
+/* Bulk Finder v3.61 — multi-set LEGO bulk-hunt tracker.
  *
  * Single-page app, no framework. Static files on GitHub Pages.
  * Backend: Supabase (Postgres + Auth). The app is LOCAL-FIRST:
@@ -22,13 +22,13 @@
  * Row Level Security: a user can only touch their own rows.
  *
  * The version below is the single source of truth for the build
- * number: the header comment, the sidebar-footer label (v3.49)
+ * number: the header comment, the sidebar-footer label (v3.61)
  * and the harness all read it, so they can't drift apart.
  */
 
 'use strict';
 
-var APP_VERSION = '3.60';
+var APP_VERSION = '3.61';
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -93,6 +93,16 @@ var PICTURED_FAMILY = {
 function picturedColour(item) {
   var seg = item.id.split('-')[2] || '';
   return PICTURED_FAMILY[seg] || seg.replace(/_/g, ' ');
+}
+
+/* The colour a lot groups and displays under: its own colour, except
+ * "any colour" lots group and display under the colour pictured in the
+ * photo (the 3rd segment of the lot id) — the same display colour an
+ * imported set stores for that element, so an any-colour lot and a
+ * colour-specific lot of the same part land on one card. */
+function effectiveColour(item) {
+  if (item.any) return picturedColour(item);
+  return item.colour || '';
 }
 
 // The colour family a lot belongs to, for filtering and counting.
@@ -2488,6 +2498,30 @@ function setBottomed(pk, on) {
  * A merged card's tier is the lowest (most likely in bulk) of its lots,
  * its quantity is the summed quantity, and it carries its lots so a tap
  * can still be credited to one set. Cards never name a set. */
+// The full lot behind a merged card's { setKey, id } reference.
+function lotRecord(setKey, id) {
+  var out = null;
+  items.forEach(function (it) { if (!out && it.setKey === setKey && it.id === id) out = it; });
+  return out;
+}
+
+/* The single colour every lot in this merged card pictures, or null —
+ * only an any-colour group qualifies, and only when its lots all
+ * picture the same colour. */
+function groupPicturedColour(m) {
+  var seen = {};
+  var count = 0;
+  for (var i = 0; i < m.lots.length; i++) {
+    var lot = lotRecord(m.lots[i].setKey, m.lots[i].id);
+    if (!lot || !lot.any) return null;
+    var pc = picturedColour(lot);
+    if (!seen[pc]) { seen[pc] = true; count++; }
+    if (count > 1) return null;
+  }
+  for (var c in seen) return c;
+  return null;
+}
+
 function mergeItemsForView() {
   if (selectedKeys.length <= 1) return items;
   var byKey = {};
@@ -2496,15 +2530,35 @@ function mergeItemsForView() {
     var pk = partKeyOf(it);
     var m = byKey[pk];
     if (!m) {
-      m = { merged: true, id: it.id, setKey: it.setKey, colour: it.colour, dim: it.dim, img: it.img, name: it.name, cat: it.cat, tier: it.tier, qty: 0, lots: [] };
+      // A merged card carries its first lot's effective colour and any
+      // flag, so it displays the colour instead of a blank line, and
+      // the name from whichever of its lots has one.
+      m = { merged: true, id: it.id, setKey: it.setKey, colour: effectiveColour(it), any: it.any, dim: it.dim, img: it.img, name: it.name, cat: it.cat, tier: it.tier, qty: 0, lots: [] };
       byKey[pk] = m;
       order.push(m);
     }
     m.qty += it.qty;
     if (it.tier < m.tier) m.tier = it.tier;
+    if (!m.name && it.name) m.name = it.name;
     m.lots.push({ setKey: it.setKey, id: it.id, qty: it.qty });
   });
-  return order;
+  // v3.61 — fold an "any colour" group into the colour group it pictures:
+  // 8961-1's any-colour 6141 pictures Black, so it sits on the Black card
+  // instead of a card of its own. Only when every lot in the group
+  // pictures the same one colour; a mixed group (the two 62462 lots,
+  // Black + Orange) stays its own card.
+  var out = [];
+  order.forEach(function (m) {
+    var pc = groupPicturedColour(m);
+    if (!pc) { out.push(m); return; }
+    var target = byKey[partNumOf(m) + '|' + pc];
+    if (!target || target === m) { out.push(m); return; }
+    target.qty += m.qty;
+    if (m.tier < target.tier) target.tier = m.tier;
+    if (!target.name && m.name) target.name = m.name;
+    m.lots.forEach(function (lr) { target.lots.push(lr); });
+  });
+  return out;
 }
 function viewList() { return mergeItemsForView(); }
 
@@ -2515,13 +2569,21 @@ function cardKeyFor(item) {
   return item.setKey + '|' + item.id;
 }
 // The view item a tap or refresh belongs to: in a multi-set view a raw
-// lot resolves to its merged card; in a single-set view it is itself.
+// lot resolves to its merged card — by membership in the card's lots,
+// since a group can span flat keys (an any-colour lot rides on the
+// Black card but keys as part|); in a single-set view it is itself.
 function viewItemForCard(item) {
   if (selectedKeys.length <= 1) return item;
-  var pk = partKeyOf(item);
   var list = viewList();
   for (var i = 0; i < list.length; i++) {
-    if (partKeyOf(list[i]) === pk) return list[i];
+    var lots = list[i].lots || [];
+    for (var j = 0; j < lots.length; j++) {
+      if (lots[j].setKey === item.setKey && lots[j].id === item.id) return list[i];
+    }
+  }
+  var pk = partKeyOf(item);
+  for (var k = 0; k < list.length; k++) {
+    if (partKeyOf(list[k]) === pk) return list[k];
   }
   return item;
 }
@@ -3575,6 +3637,9 @@ function buildCard(item) {
 // minus routes through the hunting preference / chooser, plus undoes
 // the most recent find for the piece.
 function combinedLeft(item) {
+  // A merged card's grand total is its own lots — a group can span flat
+  // keys, so summing by one key would miss the lots riding along.
+  if (item.merged) return { rem: remOf(item), qty: item.qty };
   var pk = partKeyOf(item);
   var rem = 0, qty = 0;
   items.forEach(function (it) {
@@ -3593,13 +3658,14 @@ function leftText(item) {
 // plus button undoes that find, not the first set's lot.
 var lastMinusSet = {};
 
-// The first lot of this piece in a set that still has room to undo
+// The first lot of this merged card in a set that still has room to undo
 // (a find was taken from it), or null.
-function lotWithRoom(setKey, pk) {
+function lotWithRoom(setKey, mergedItem) {
   var out = null;
-  items.forEach(function (it) {
-    if (out) return;
-    if (it.setKey === setKey && partKeyOf(it) === pk && remOf(it) < it.qty) out = it;
+  (mergedItem.lots || []).forEach(function (lr) {
+    if (out || lr.setKey !== setKey) return;
+    var lot = lotRecord(lr.setKey, lr.id);
+    if (lot && remOf(lot) < lot.qty) out = lot;
   });
   return out;
 }
@@ -3617,22 +3683,30 @@ function undoTargetFor(mergedItem) {
     if (tryKeys.indexOf(lot.setKey) < 0) tryKeys.push(lot.setKey);
   });
   for (var i = 0; i < tryKeys.length; i++) {
-    var lot = lotWithRoom(tryKeys[i], pk);
+    var lot = lotWithRoom(tryKeys[i], mergedItem);
     if (lot) return lot;
   }
   return null;
 }
 
-// Pieces of this part still to find in one set, across all its lots
-// of the part (a set can hold the same part in two lots).
-function setRemForPart(setKey, pk) {
+// Pieces of this piece still to find in one set — every lot of the
+// merged group in that set, not just the lots sharing one flat key
+// (an any-colour lot sits in the Black group but keys as part|).
+function setRemForPart(setKey, lot) {
   var total = 0;
   var inv = getInventory(setKey);
   if (!inv) return 0;
-  inv.items.forEach(function (lot) {
-    if (partNumOf(lot) + '|' + (lot.colour || '') !== pk) return;
+  var card = selectedKeys.length > 1 ? viewItemForCard(lot) : null;
+  var groupIds = null;
+  if (card && card.merged) {
+    groupIds = {};
+    card.lots.forEach(function (lr) { if (lr.setKey === setKey) groupIds[lr.id] = true; });
+  }
+  inv.items.forEach(function (l) {
+    var inGroup = groupIds ? !!groupIds[l.id] : (partKeyOf(l) === partKeyOf(lot));
+    if (!inGroup) return;
     var copy = {};
-    for (var k in lot) copy[k] = lot[k];
+    for (var k in l) copy[k] = l[k];
     copy.setKey = setKey;
     total += remOf(copy);
   });
@@ -3685,29 +3759,30 @@ function partKeyOf(item) { return partNumOf(item) + '|' + (item.colour || ''); }
 // Lots in the selected sets that still need this exact piece — one
 // entry per set, with the set's total need for the piece (a set can
 // hold the same part in two lots; the chooser must not list it twice).
+// The piece is the merged card's whole group, so an any-colour lot
+// riding on the Black card is found through the card's lots, not a
+// flat part|colour key.
 function setsNeedingPart(item) {
-  var pk = partKeyOf(item);
+  var target = item.merged ? item : viewItemForCard(item);
+  var refs = target.merged ? target.lots : [{ setKey: item.setKey, id: item.id }];
   var out = [];
   var bySet = {};
-  selectedKeys.forEach(function (key) {
-    var inv = getInventory(key);
-    if (!inv) return;
-    inv.items.forEach(function (lot) {
-      if (partNumOf(lot) + '|' + (lot.colour || '') !== pk) return;
-      var copy = {};
-      for (var k in lot) copy[k] = lot[k];
-      copy.setKey = key;
-      var rem = remOf(copy);
-      if (rem <= 0) return;
-      var entry = bySet[key];
-      if (!entry) {
-        var meta = findSet(key);
-        entry = { setKey: key, setName: (meta && meta.set_name) || key, lot: copy, rem: 0 };
-        bySet[key] = entry;
-        out.push(entry);
-      }
-      entry.rem += rem;
-    });
+  refs.forEach(function (lr) {
+    var lot = lotRecord(lr.setKey, lr.id);
+    if (!lot) return;
+    var copy = {};
+    for (var k in lot) copy[k] = lot[k];
+    copy.setKey = lr.setKey;
+    var rem = remOf(copy);
+    if (rem <= 0) return;
+    var entry = bySet[lr.setKey];
+    if (!entry) {
+      var meta = findSet(lr.setKey);
+      entry = { setKey: lr.setKey, setName: (meta && meta.set_name) || lr.setKey, lot: copy, rem: 0 };
+      bySet[lr.setKey] = entry;
+      out.push(entry);
+    }
+    entry.rem += rem;
   });
   return out;
 }
@@ -3722,13 +3797,16 @@ function hideHuntChooser() {
 function applyFoundTo(candidate) {
   // One find credited to this set's lot of the piece.
   changeRemaining(candidate.lot, -1);
-  var pk = partKeyOf(candidate.lot);
-  lastMinusSet[pk] = candidate.setKey;
+  // The hunting preference and the undo target are keyed by the merged
+  // card, not the raw lot: an any-colour lot keys as part| but rides on
+  // the Black card, so the raw key would never match again.
+  var mk = selectedKeys.length > 1 ? partKeyOf(viewItemForCard(candidate.lot)) : partKeyOf(candidate.lot);
+  lastMinusSet[mk] = candidate.setKey;
   // Preference spent once that SET's need for the piece is complete
   // (all its lots of the piece), not just the one lot.
-  if (setRemForPart(candidate.setKey, pk) === 0) {
+  if (setRemForPart(candidate.setKey, candidate.lot) === 0) {
     var prefs = loadHuntPrefs();
-    if (prefs[pk]) { delete prefs[pk]; saveHuntPrefs(prefs); }
+    if (prefs[mk]) { delete prefs[mk]; saveHuntPrefs(prefs); }
   }
 }
 function showHuntChooser(item, candidates) {
@@ -6841,7 +6919,6 @@ function setFoundTotal(setKey, excludeMinifig) {
 // overall progress. A set holding the same part in two lots gets one
 // row, and the credited lot is the first lot of the piece with room.
 function setsNeedingScannedPart(part, colour) {
-  var pk = part + '|' + colour;
   var out = [];
   sets.forEach(function (meta) {
     var key = meta.key || meta.set_num;
@@ -6850,7 +6927,9 @@ function setsNeedingScannedPart(part, colour) {
     var counts = LS.get(countsKey(meta.set_num), null);
     var rem = 0, lot = null;
     inv.items.forEach(function (l) {
-      if (partNumOf(l) + '|' + (l.colour || '') !== pk) return;
+      // An any-colour lot takes a piece of any colour of the part.
+      if (partNumOf(l) !== part) return;
+      if (!l.any && (l.colour || '') !== colour) return;
       var r = (counts && typeof counts[l.id] === 'number') ? Math.max(0, Math.min(l.qty, counts[l.id])) : l.qty;
       if (r <= 0) return;
       if (!lot) {
@@ -6877,24 +6956,37 @@ function applyFoundToN(candidate, n) {
   var pk = partKeyOf(candidate.lot);
   var left = n;
   var inv = getInventory(setKey);
+  // Spill across the merged group's lots in this set, not just the lots
+  // sharing one flat key — the lots come from the set's own inventory,
+  // so this also works for a set the scanner found that isn't selected.
+  var card = selectedKeys.length > 1 ? viewItemForCard(candidate.lot) : null;
+  var refs = [];
+  if (card && card.merged) {
+    card.lots.forEach(function (lr) { if (lr.setKey === setKey) refs.push(lr.id); });
+  } else if (inv) {
+    inv.items.forEach(function (lot) { if (partKeyOf(lot) === pk) refs.push(lot.id); });
+  }
   if (inv) {
-    for (var i = 0; i < inv.items.length && left > 0; i++) {
-      var lot = inv.items[i];
-      if (partNumOf(lot) + '|' + (lot.colour || '') !== pk) continue;
+    refs.forEach(function (id) {
+      if (left <= 0) return;
+      var lot = null;
+      inv.items.forEach(function (l) { if (!lot && l.id === id) lot = l; });
+      if (!lot) return;
       var copy = {};
       for (var k in lot) copy[k] = lot[k];
       copy.setKey = setKey;
       var rem = remOf(copy);
-      if (rem <= 0) continue;
+      if (rem <= 0) return;
       var d = Math.min(rem, left);
       changeRemaining(copy, -d);
       left -= d;
-    }
+    });
   }
-  lastMinusSet[pk] = setKey;
-  if (setRemForPart(setKey, pk) === 0) {
+  var mk = selectedKeys.length > 1 ? partKeyOf(viewItemForCard(candidate.lot)) : pk;
+  lastMinusSet[mk] = setKey;
+  if (setRemForPart(setKey, candidate.lot) === 0) {
     var prefs = loadHuntPrefs();
-    if (prefs[pk]) { delete prefs[pk]; saveHuntPrefs(prefs); }
+    if (prefs[mk]) { delete prefs[mk]; saveHuntPrefs(prefs); }
   }
 }
 function assignScannedToSet(candidate, p) {
