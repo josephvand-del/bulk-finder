@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '3.62';
+var APP_VERSION = '3.63';
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -508,10 +508,16 @@ function enqueueSync(op) {
   processOutbox();
 }
 
-// One upsert for a single changed lot.
-function enqueuePartSync(setMeta, item) {
+// One changed lot, queued as a DELTA (v3.63). With several hunters
+// signed into one account, an absolute "remaining = 4" write loses a
+// find when two devices tap the same lot at once (both read 5, both
+// write 4, one piece vanishes). A delta applies to whatever the cloud
+// holds when it lands, so every find counts. The absolute row rides
+// along only as the insert fallback for a lot with no cloud row yet.
+function enqueuePartSync(setMeta, item, delta) {
   if (!setMeta.user_set_id) return; // no cloud row yet; bulk upload on next open covers it
-  enqueueSync({ kind: 'part', user_set_id: setMeta.user_set_id, row: partRow(setMeta.user_set_id, item, remOf(item)) });
+  if (!delta) return;
+  enqueueSync({ kind: 'partDelta', user_set_id: setMeta.user_set_id, part_key: item.id, delta: delta, row: partRow(setMeta.user_set_id, item, remOf(item)) });
 }
 
 // One upsert carrying every lot of a set (used when a set is added).
@@ -541,6 +547,75 @@ function partRow(userSetId, item, qtyRemaining) {
   };
 }
 
+// Apply one queued lot delta to the cloud row, compare-and-swap
+// style: read the row, then write current+delta only if the row
+// still holds the value just read. If another hunter's write landed
+// in between, the update matches zero rows and we re-read and retry
+// — so simultaneous taps on the same lot all count, clamped to
+// [0, qty_needed] (never negative, never over full). Plain
+// PostgREST, no schema change or RPC, so this works before the RLS
+// migration runs. Bounded retries: if contention somehow outlasts
+// them the op stays queued and the next sync tick tries again — a
+// delta is never dropped.
+async function applyPartDelta(op) {
+  for (var attempt = 0; attempt < 8; attempt++) {
+    var sel = await sb.from('set_parts').select('qty_remaining,qty_needed')
+      .eq('user_set_id', op.user_set_id).eq('part_key', op.part_key);
+    if (sel.error) return sel;
+    var row = sel.data && sel.data[0];
+    if (!row) {
+      // No cloud row for this lot yet (set added here, first sync):
+      // insert the absolute local value the op carried.
+      return sb.from('set_parts').upsert([op.row], { onConflict: 'user_set_id,part_key' });
+    }
+    var cur = Math.max(0, row.qty_remaining);
+    var cap = (typeof row.qty_needed === 'number' && row.qty_needed > 0) ? row.qty_needed : (op.row.qty_needed || cur);
+    var next = Math.max(0, Math.min(cap, cur + op.delta));
+    if (next === cur) return { error: null }; // already at the bound; the tap is absorbed
+    var upd = await sb.from('set_parts').update({ qty_remaining: next })
+      .eq('user_set_id', op.user_set_id).eq('part_key', op.part_key).eq('qty_remaining', row.qty_remaining)
+      .select('part_key');
+    if (upd.error) return upd;
+    if (upd.data && upd.data.length) return { error: null };
+    // Zero rows: another device wrote between our read and write.
+  }
+  return { error: { message: 'sync contention — will retry' } };
+}
+
+// Same compare-and-swap for a bulk-list scan/remove delta, so two
+// hunters scanning the same piece into one list both count. A delta
+// that takes the row to zero deletes it (guarded by the qty just
+// read, so a scan that landed meanwhile is never deleted under us).
+async function applyBulkDelta(op) {
+  for (var attempt = 0; attempt < 8; attempt++) {
+    var sel = await sb.from('bulk_list_items').select('qty')
+      .eq('list_id', op.list_id).eq('part', op.part).eq('colour', op.colour);
+    if (sel.error) return sel;
+    var row = sel.data && sel.data[0];
+    if (!row) {
+      if (op.delta <= 0) return { error: null }; // already gone
+      return sb.from('bulk_list_items')
+        .upsert([{ list_id: op.list_id, part: op.part, colour: op.colour, qty: op.delta }], { onConflict: 'list_id,part,colour' });
+    }
+    var next = row.qty + op.delta;
+    if (next <= 0) {
+      var del = await sb.from('bulk_list_items').delete()
+        .eq('list_id', op.list_id).eq('part', op.part).eq('colour', op.colour).eq('qty', row.qty)
+        .select('part');
+      if (del.error) return del;
+      if (del.data && del.data.length) return { error: null };
+    } else {
+      var upd = await sb.from('bulk_list_items').update({ qty: next })
+        .eq('list_id', op.list_id).eq('part', op.part).eq('colour', op.colour).eq('qty', row.qty)
+        .select('part');
+      if (upd.error) return upd;
+      if (upd.data && upd.data.length) return { error: null };
+    }
+    // Zero rows: another device wrote between our read and write.
+  }
+  return { error: { message: 'sync contention — will retry' } };
+}
+
 var syncing = false;
 async function processOutbox() {
   if (!sb || !user || syncing) return;
@@ -553,7 +628,11 @@ async function processOutbox() {
     while (box.length) {
       var op = box[0];
       var res;
-      if (op.kind === 'bulkPart') {
+      if (op.kind === 'partDelta') {
+        res = await applyPartDelta(op);
+      } else if (op.kind === 'bulkPartDelta') {
+        res = await applyBulkDelta(op);
+      } else if (op.kind === 'bulkPart') {
         res = await sb.from('bulk_list_items').upsert([op.row], { onConflict: 'list_id,part,colour' });
       } else if (op.kind === 'bulkPartDelete') {
         res = await sb.from('bulk_list_items').delete().eq('list_id', op.list_id).eq('part', op.part).eq('colour', op.colour);
@@ -770,9 +849,14 @@ async function refreshSetsFromCloud() {
  *   2. Fallback pull: every 20s (and on tab-visible / back-online)
  *      the open sets re-pull their cloud counts.
  * A pull NEVER overwrites a lot this device changed but hasn't synced
- * yet: lots with a pending outbox op keep their local value. Last
- * writer wins only when both devices tapped the same lot while both
- * were online — the later sync lands on top. */
+ * yet: lots with a pending outbox op keep their local value. Writes
+ * are deltas applied compare-and-swap (v3.63, applyPartDelta), so
+ * several hunters on one account can tap the same lot at the same
+ * moment and every find counts — no last-writer-wins. Bulk-list
+ * rows ride the same channel, but bulk_lists / bulk_list_items only
+ * join the realtime publication with the 20261210 migration; until
+ * it runs, bulk changes arrive on the 20s pull instead of instantly
+ * (sets are already instant via the 20261115 migration). */
 var liveChannel = null;
 var pulling = {}; // set_num -> true while a pull for that set is in flight
 
@@ -787,15 +871,20 @@ function pendingOutboxKeys(userSetId) {
     if (op.user_set_id !== userSetId) continue;
     if (op.kind === 'bulk') return null;
     if (op.kind === 'part' && op.row && op.row.part_key) keys[op.row.part_key] = true;
+    if (op.kind === 'partDelta' && op.part_key) keys[op.part_key] = true;
   }
   return keys;
 }
 
 // Pull one set's cloud counts and adopt them (except pending lots).
-// Returns true when something on screen changed.
+// Returns true when something on screen changed. A remote event that
+// lands while a pull is in flight is not dropped (v3.63): it marks
+// the set dirty and the pull runs once more, so the last tap of a
+// burst always lands without waiting for the 20s tick.
+var pullDirty = {}; // set_num -> a remote event arrived mid-pull
 async function pullRemoteCounts(meta) {
   if (!sb || !user || !meta || !meta.user_set_id) return false;
-  if (pulling[meta.set_num]) return false;
+  if (pulling[meta.set_num]) { pullDirty[meta.set_num] = true; return false; }
   // Don't race the once-per-session cloud merge for the same set.
   if (cloudMergePromises[meta.set_num]) {
     try { await cloudMergePromises[meta.set_num]; } catch (e) { /* fall through */ }
@@ -806,6 +895,10 @@ async function pullRemoteCounts(meta) {
     if (pending === null) return false; // a bulk sync is queued; it lands shortly
     var rows = await fetchCloudParts(meta.user_set_id);
     if (rows === null) return false;
+    // No cloud rows: the set isn't uploaded yet, or another device is
+    // mid-delete. Adopting would reset every count to full — never do
+    // that on an empty read (v3.63).
+    if (!rows.length) return false;
     var inv = getInventory(meta.set_num);
     if (!inv) return false;
     var current = remainingBySet[meta.set_num] || loadCounts(meta.set_num);
@@ -821,20 +914,61 @@ async function pullRemoteCounts(meta) {
     Object.keys(pending).forEach(function (k) {
       if (map.hasOwnProperty(k) && typeof current[k] === 'number') map[k] = current[k];
     });
-    var changed = false;
+    var changedLots = [];
     inv.items.forEach(function (it) {
-      if (current[it.id] !== map[it.id]) changed = true;
+      if (current[it.id] !== map[it.id]) changedLots.push(it);
     });
-    if (!changed) return false;
+    if (!changedLots.length) return false;
     remainingBySet[meta.set_num] = map;
     saveCounts(meta.set_num, map);
-    if (selectedKeys.indexOf(meta.set_num) >= 0) {
-      renderSetView();
-      renderSets();
+    if (selectedKeys.indexOf(meta.set_num) >= 0 && !bulkViewId) {
+      // Update the changed cards in place (v3.63). A full re-render
+      // per remote tap reset the scroll position and the card chunks,
+      // so with several hunters nobody could stay scrolled to their
+      // piece. Cards not rendered yet read fresh counts when scrolled
+      // to; the one case that still needs a full render is a card the
+      // filters kept out of the view entirely that now belongs in it.
+      rebuildCatCounts();
+      var pendingKeys = {};
+      viewPending.concat(bottomPending).forEach(function (it) { pendingKeys[cardKeyFor(it)] = true; });
+      var seenCards = {};
+      var needsFullRender = false;
+      changedLots.forEach(function (it) {
+        var lot = {};
+        for (var k in it) lot[k] = it[k];
+        lot.setKey = meta.set_num;
+        var view = viewItemForCard(lot);
+        var ck = cardKeyFor(view);
+        if (seenCards[ck]) return;
+        seenCards[ck] = true;
+        if (!viewRenderedKeys[ck] && !pendingKeys[ck] && cardMatches(view) && !isBottomed(partKeyOf(view))) {
+          needsFullRender = true;
+          return;
+        }
+        updateOneCard(lot);
+        // A card an earlier change hid (display:none) that matches the
+        // filters again comes back.
+        var card = document.querySelector('.card[data-key="' + CSS.escape(ck) + '"]');
+        if (card && card.style.display === 'none' && cardMatches(view)) card.style.display = '';
+      });
+      if (needsFullRender) {
+        renderSetView();
+      } else {
+        rebuildColourSelect();
+        rebuildTypeSelect();
+        renderProgress();
+      }
     }
+    // Sidebar progress numbers, selected or not — but never rebuild
+    // the sidebar under a grip-drag reorder; the next pull catches up.
+    if (!dragActive) renderSets();
     return true;
   } finally {
     delete pulling[meta.set_num];
+    if (pullDirty[meta.set_num]) {
+      delete pullDirty[meta.set_num];
+      pullRemoteCounts(meta);
+    }
   }
 }
 
@@ -872,40 +1006,78 @@ function onRemoteParts(payload) {
 }
 
 // A set was added or removed somewhere: rebuild the sidebar list.
+// Coalesced (v3.63): a burst of set events runs one refresh, then
+// one more if events arrived during it — never a stack of them.
+var remoteSetsRefreshing = false;
+var remoteSetsDirty = false;
 function onRemoteSets() {
+  if (remoteSetsRefreshing) { remoteSetsDirty = true; return; }
+  remoteSetsRefreshing = true;
+  var done = function () {
+    remoteSetsRefreshing = false;
+    if (remoteSetsDirty) { remoteSetsDirty = false; onRemoteSets(); }
+  };
   refreshSetsFromCloud().then(function () {
     renderSets();
     if (activeSetKey && !findSet(activeSetKey)) {
       if (sets.length) openSet(sets[0].key);
       else { activeSetKey = null; showEmpty(); }
-    } else if (activeSetKey) {
+    } else if (activeSetKey && !bulkViewId) {
       renderSetView();
     }
-  });
+  }).then(done, done);
 }
 
+var liveWanted = false; // true while logged in and the channel should exist
+var liveRetryTimer = null;
+var liveRetryDelayMs = 5000;
 function subscribeLive() {
   if (!sb || !user || liveChannel) return;
+  liveWanted = true;
   try {
     // The two parent tables carry user_id, so their subscriptions filter
-  // to the caller's rows. The child tables have no user_id column, so
-  // they stay unfiltered here — RLS (exists-policy on the parent) is
-  // what keeps another account's child rows out of the live feed.
-  liveChannel = sb.channel('bf-live')
+    // to the caller's rows. The child tables have no user_id column, so
+    // they stay unfiltered here — RLS (exists-policy on the parent) is
+    // what keeps another account's child rows out of the live feed.
+    var ch = sb.channel('bf-live')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'set_parts' }, onRemoteParts)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'user_sets', filter: 'user_id=eq.' + user.id }, onRemoteSets)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'bulk_list_items' }, onRemoteBulkItems)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'bulk_lists', filter: 'user_id=eq.' + user.id }, onRemoteBulkLists)
-      .subscribe();
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'bulk_lists', filter: 'user_id=eq.' + user.id }, onRemoteBulkLists);
+    liveChannel = ch;
+    ch.subscribe(function (status) {
+      if (liveChannel !== ch) return; // superseded, or intentionally removed
+      if (status === 'SUBSCRIBED') {
+        // (Re)joined: pull once to catch anything missed while the
+        // socket was down — Realtime does not replay missed events.
+        tickSync();
+      } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+        // The socket dropped or the channel errored (v3.63): stay
+        // current via the pull path and rejoin shortly, instead of
+        // sitting silently stale until the next 20s tick or refresh.
+        liveChannel = null;
+        try { if (sb) sb.removeChannel(ch); } catch (e) { /* already gone */ }
+        tickSync();
+        if (liveWanted && user && !liveRetryTimer) {
+          liveRetryTimer = setTimeout(function () {
+            liveRetryTimer = null;
+            subscribeLive();
+          }, liveRetryDelayMs);
+        }
+      }
+    });
   } catch (e) {
     liveChannel = null;
   }
 }
 
 function unsubscribeLive() {
+  liveWanted = false;
+  if (liveRetryTimer) { clearTimeout(liveRetryTimer); liveRetryTimer = null; }
   if (!liveChannel) return;
-  try { if (sb) sb.removeChannel(liveChannel); } catch (e) { /* already gone */ }
-  liveChannel = null;
+  var ch = liveChannel;
+  liveChannel = null; // first, so the CLOSED status reads as intentional
+  try { if (sb) sb.removeChannel(ch); } catch (e) { /* already gone */ }
 }
 
 /* ---------- Cloud: bulk lists (v3.43) ----------
@@ -998,6 +1170,7 @@ function pendingBulkKeys(cloudListId) {
     if (op.list_id !== cloudListId) continue;
     if (op.kind === 'bulkListDelete') return null;
     if (op.kind === 'bulkPart' && op.row) keys[op.row.part + '|' + op.row.colour] = true;
+    if (op.kind === 'bulkPartDelta') keys[op.part + '|' + op.colour] = true;
     if (op.kind === 'bulkPartDelete') keys[op.part + '|' + op.colour] = true;
   }
   return keys;
@@ -1056,7 +1229,7 @@ async function ensureCloudBulkList(list) {
     if (pending === null) return; // a list-level op is queued; it lands shortly
     if (adoptBulkItems(list, rows, pending)) {
       renderBulkLists();
-      if (bulkViewId === list.id) renderBulkListView();
+      if (bulkViewId === list.id) renderBulkViewPreservingScroll();
     }
   })();
   try { await bulkMergePromises[list.id]; }
@@ -1110,24 +1283,52 @@ async function refreshBulkListsFromCloud() {
   saveBulkLists();
   for (var j = 0; j < bulkLists.length; j++) await ensureCloudBulkList(bulkLists[j]);
   renderBulkLists();
-  if (bulkViewId) renderBulkListView();
+  if (bulkViewId) renderBulkViewPreservingScroll();
   updateSyncStatus();
 }
+// Re-render the open bulk list without losing the scroll position
+// (v3.63): a remote scan used to rebuild the view and throw the
+// reader back to the top. The bulk view is unchunked, so restoring
+// scrollY after the rebuild lands exactly where they were.
+function renderBulkViewPreservingScroll() {
+  var y = (typeof window !== 'undefined' && window.scrollY) || 0;
+  renderBulkListView();
+  if (y && typeof window !== 'undefined' && window.scrollTo) window.scrollTo(0, y);
+}
+
 // Pull one list's cloud items and adopt them (except pending rows).
+// Same mid-pull dirty flag as the set pull (v3.63): an event during
+// a pull re-pulls once instead of being dropped or interleaving.
+var bulkPulling = {};
+var bulkPullDirty = {};
 async function pullBulkListItems(list) {
   if (!sb || !user) return false;
   var cloudId = bulkCloudIds()[list.id];
   if (!cloudId) return false;
-  var rows = await fetchCloudBulkItems(cloudId);
-  if (rows === null || !rows.length) return false;
-  var pending = pendingBulkKeys(cloudId);
-  if (pending === null) return false;
-  if (adoptBulkItems(list, rows, pending)) {
-    renderBulkLists();
-    if (bulkViewId === list.id) renderBulkListView();
-    return true;
+  if (bulkPulling[list.id]) { bulkPullDirty[list.id] = true; return false; }
+  bulkPulling[list.id] = true;
+  try {
+    var rows = await fetchCloudBulkItems(cloudId);
+    if (rows === null) return false;
+    // Empty cloud: before this device's first merge it means "not
+    // uploaded yet" (keep local); after the merge it means another
+    // device deleted every row — adopt the empty list (v3.63).
+    if (!rows.length && !bulkMergedThisSession[list.id]) return false;
+    var pending = pendingBulkKeys(cloudId);
+    if (pending === null) return false;
+    if (adoptBulkItems(list, rows, pending)) {
+      renderBulkLists();
+      if (bulkViewId === list.id) renderBulkViewPreservingScroll();
+      return true;
+    }
+    return false;
+  } finally {
+    delete bulkPulling[list.id];
+    if (bulkPullDirty[list.id]) {
+      delete bulkPullDirty[list.id];
+      pullBulkListItems(list);
+    }
   }
-  return false;
 }
 async function pullBulkLists() {
   if (!sb || !user) return;
@@ -1144,16 +1345,33 @@ function onRemoteBulkItems(payload) {
   if (list) pullBulkListItems(list);
 }
 // A bulk list was added or removed somewhere: rebuild the list.
+// Coalesced like onRemoteSets (v3.63).
+var remoteBulkRefreshing = false;
+var remoteBulkDirty = false;
 function onRemoteBulkLists() {
-  refreshBulkListsFromCloud();
+  if (remoteBulkRefreshing) { remoteBulkDirty = true; return; }
+  remoteBulkRefreshing = true;
+  var done = function () {
+    remoteBulkRefreshing = false;
+    if (remoteBulkDirty) { remoteBulkDirty = false; onRemoteBulkLists(); }
+  };
+  refreshBulkListsFromCloud().then(done, done);
 }
 // Queue one bulk-list change for the cloud. Called after the local
-// save, from every bulk-list mutation.
+// save, from every bulk-list mutation. Scan/remove pass a delta
+// (v3.63, compare-and-swap like set lots, so simultaneous scans of
+// the same piece both count); a typed qty or a colour rename passes
+// no delta and stays an absolute write — a deliberate correction,
+// last writer wins.
 function bulkCloudIdFor(list) { return bulkCloudIds()[list.id] || null; }
-function enqueueBulkPartSync(list, part, colour) {
+function enqueueBulkPartSync(list, part, colour, delta) {
   if (!user || !sb) return;
   var cloudId = bulkCloudIdFor(list);
   if (!cloudId) return; // no cloud row yet; the next login/open uploads the whole list
+  if (delta) {
+    enqueueSync({ kind: 'bulkPartDelta', list_id: cloudId, part: part, colour: colour, delta: delta });
+    return;
+  }
   var p = null;
   (list.parts || []).forEach(function (x) { if (x.part === part && x.colour === colour) p = x; });
   if (p) enqueueSync({ kind: 'bulkPart', list_id: cloudId, row: { list_id: cloudId, part: part, colour: colour, qty: p.qty } });
@@ -2297,6 +2515,7 @@ function renderProgress() {
 var CARD_CHUNK = 120;
 var viewPending = [];    // ordered items not yet rendered in this view
 var bottomPending = [];  // bottomed items not yet rendered, Find later
+var viewRenderedKeys = {}; // card keys already in the DOM this view (v3.63 remote updates)
 var viewMainGrid = null; // the one card-grid for the main list, this view
 var findLaterGrid = null; // the Find later grid, created on first bottom card
 var viewSentinel = null; // the "Show more" footer, kept last in the view
@@ -2614,6 +2833,7 @@ function renderSetView() {
   view.innerHTML = '';
   viewPending = [];
   bottomPending = [];
+  viewRenderedKeys = {};
   viewMainGrid = null;
   findLaterGrid = null;
   viewSentinel = null;
@@ -3544,6 +3764,7 @@ function buildCard(item) {
   var rem = remOf(item);
   var card = el('article', 'card' + (rem === 0 ? ' done' : ''));
   card.dataset.key = cardKeyFor(item);
+  viewRenderedKeys[card.dataset.key] = true;
 
   // v3.43 — hold a card to Bottom it into Find later (or take it back
   // out). The hold must cancel on any real movement: the v3.30
@@ -3757,7 +3978,9 @@ function changeRemaining(item, delta) {
   renderProgress();
   renderSets(); // sidebar "X of 430 found" must move on the same tap
   var meta = findSet(item.setKey);
-  if (meta) enqueuePartSync(meta, item);
+  // Queue the effective delta (after clamping), not the requested
+  // one: the cloud applies it to its own current value (v3.63).
+  if (meta) enqueuePartSync(meta, item, next - rem);
 }
 
 /* ---------- Hunting preference (v3.28) ----------
@@ -4453,7 +4676,7 @@ function addScannedPart(listId, part, name, colour) {
   if (ex) ex.qty++;
   else list.parts.push({ part: part, name: name || '', colour: colour, qty: 1, img: bulkPartImg(part, colour) });
   saveBulkLists();
-  enqueueBulkPartSync(list, part, colour);
+  enqueueBulkPartSync(list, part, colour, 1);
   renderBulkLists();
   return list;
 }
@@ -4470,7 +4693,7 @@ function removeScannedPart(listId, part, colour, n, skipView) {
     }
   }
   saveBulkLists();
-  enqueueBulkPartSync(list, part, colour);
+  enqueueBulkPartSync(list, part, colour, -n);
   renderBulkLists();
   // The optimizer apply popup (v3.40) removes bulk pieces while the
   // optimizer view is open: re-rendering the bulk list view would
@@ -4513,6 +4736,7 @@ function setScannedColour(listId, part, oldColour, newColour) {
     if (p.colour === newColour) other = p;
   });
   if (!row) return;
+  var movedQty = row.qty;
   if (other) {
     other.qty += row.qty;
     list.parts.splice(list.parts.indexOf(row), 1);
@@ -4522,7 +4746,11 @@ function setScannedColour(listId, part, oldColour, newColour) {
   }
   saveBulkLists();
   enqueueBulkPartSync(list, part, oldColour);
-  enqueueBulkPartSync(list, part, newColour);
+  // A merge adds the moved pieces as a delta (v3.63) so a scan of the
+  // new colour landing at the same moment isn't overwritten; a plain
+  // rename stays absolute.
+  if (other) enqueueBulkPartSync(list, part, newColour, movedQty);
+  else enqueueBulkPartSync(list, part, newColour);
   renderBulkLists();
   if (bulkViewId === listId) renderBulkListView();
 }
@@ -4690,6 +4918,7 @@ function renderBulkListView() {
   view.innerHTML = '';
   viewPending = [];
   bottomPending = [];
+  viewRenderedKeys = {};
   viewMainGrid = null;
   findLaterGrid = null;
   viewSentinel = null;
@@ -5201,6 +5430,7 @@ function renderOptimizerView() {
   view.innerHTML = '';
   viewPending = [];
   bottomPending = [];
+  viewRenderedKeys = {};
   viewMainGrid = null;
   findLaterGrid = null;
   viewSentinel = null;

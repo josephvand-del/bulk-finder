@@ -115,6 +115,13 @@ let setPartsRows = []; // cloud rows fetchCloudParts returns in tests
 let cloudSetRows = null; // cloud rows fetchCloudSets returns in tests
 let cloudBulkListRows = null; // cloud rows fetchCloudBulkLists returns in tests
 let cloudBulkItemsRows = null; // cloud rows fetchCloudBulkItems returns in tests
+// v3.63 — stateful cloud stores for the multi-hunter race tests. When
+// a store is non-null, that table's select/upsert/update/delete run
+// against it honoring eq filters (so compare-and-swap can really
+// contend); null keeps the legacy fixture behavior above.
+let cloudPartsStore = null; // Map "user_set_id|part_key" -> row
+let cloudBulkStore = null; // Map "list_id|part|colour" -> row
+let partsSelectGate = null; // optional promise set_parts selects wait on (rows snapshotted first)
 const mockChannels = [];
 function fireParts(payload) {
   for (const ch of mockChannels) for (const h of ch.handlers) if (h.filter.table === "set_parts") h.cb(payload);
@@ -133,7 +140,33 @@ class MockQuery {
   order() { return this; }
   insert(row) { this._insert = row; return this; }
   delete() { this._delete = true; return this; }
+  update(patch) { this._update = patch; return this; }
   upsert(rows) { this._upsert = rows; dbCalls.push({ table: this.table, op: "upsert", rows }); return this; }
+  _matches(row) { return Object.keys(this.filters).every((c) => row[c] === this.filters[c]); }
+  _stateful(store, keyOf) {
+    if (this._upsert) {
+      const rows = Array.isArray(this._upsert) ? this._upsert : [this._upsert];
+      rows.forEach((r) => store.set(keyOf(r), { ...r }));
+      return { data: null, error: null };
+    }
+    if (this._update) {
+      const hit = [...store.values()].filter((r) => this._matches(r));
+      hit.forEach((r) => Object.assign(r, this._update));
+      dbCalls.push({ table: this.table, op: "update", patch: { ...this._update }, filters: { ...this.filters }, matched: hit.length });
+      return { data: hit.map((r) => ({ ...r })), error: null };
+    }
+    if (this._delete) {
+      const hit = [...store.entries()].filter(([, r]) => this._matches(r));
+      hit.forEach(([k]) => store.delete(k));
+      dbCalls.push({ table: this.table, op: "delete", filters: { ...this.filters } });
+      return { data: hit.map(([, r]) => ({ ...r })), error: mockSb._deleteError || null };
+    }
+    // select: snapshot now (a gated select must return the rows as of
+    // the call, not as of the gate opening — that is the stale read
+    // the dirty-flag re-pull exists to fix).
+    const rows = [...store.values()].filter((r) => this._matches(r)).map((r) => ({ ...r }));
+    return { data: rows, error: null };
+  }
   async single() {
     if (this.table === "user_sets" && (this._insert || this._upsert)) {
       const row = this._insert || (Array.isArray(this._upsert) ? this._upsert[0] : this._upsert);
@@ -156,9 +189,21 @@ class MockQuery {
     return { data: null, error: null };
   }
   then(resolve, reject) {
+    if (this.table === "set_parts" && cloudPartsStore) {
+      const out = this._stateful(cloudPartsStore, (r) => r.user_set_id + "|" + r.part_key);
+      const gate = (!this._upsert && !this._update && !this._delete) ? partsSelectGate : null;
+      return (gate ? gate.then(() => out) : Promise.resolve(out)).then(resolve, reject);
+    }
+    if (this.table === "bulk_list_items" && cloudBulkStore) {
+      return Promise.resolve(this._stateful(cloudBulkStore, (r) => r.list_id + "|" + r.part + "|" + r.colour)).then(resolve, reject);
+    }
     if (this._delete) { dbCalls.push({ table: this.table, op: "delete", filters: { ...this.filters } }); return Promise.resolve({ data: null, error: mockSb._deleteError || null }).then(resolve, reject); }
     if (this.table === "user_sets" || this.table === "bulk_lists") dbCalls.push({ table: this.table, op: "select", filters: { ...this.filters } });
-    if (this.table === "set_parts") return Promise.resolve({ data: setPartsRows, error: null }).then(resolve, reject);
+    if (this.table === "set_parts") {
+      const rows = setPartsRows;
+      const gate = partsSelectGate;
+      return (gate ? gate.then(() => ({ data: rows, error: null })) : Promise.resolve({ data: rows, error: null })).then(resolve, reject);
+    }
     if (this.table === "user_sets" && cloudSetRows) return Promise.resolve({ data: cloudSetRows, error: null }).then(resolve, reject);
     if (this.table === "bulk_lists" && cloudBulkListRows) return Promise.resolve({ data: cloudBulkListRows, error: null }).then(resolve, reject);
     if (this.table === "bulk_list_items" && cloudBulkItemsRows) return Promise.resolve({ data: cloudBulkItemsRows, error: null }).then(resolve, reject);
@@ -188,7 +233,7 @@ const mockSb = {
       name,
       handlers: [],
       on(event, filter, cb) { this.handlers.push({ event, filter, cb }); return this; },
-      subscribe() { mockSb._subscribed = (mockSb._subscribed || 0) + 1; return this; },
+      subscribe(cb) { mockSb._subscribed = (mockSb._subscribed || 0) + 1; this._statusCb = cb || null; return this; },
     };
     mockChannels.push(ch);
     return ch;
@@ -3326,7 +3371,7 @@ async function main() {
   // v3.50: the sidebar footer shows the app version under Change
   // password, reading the same constant the header carries.
   check("version49: footer shows the app version", $("appVersion").textContent, "v" + sandbox.APP_VERSION);
-  check("version62: app version is 3.62", sandbox.APP_VERSION, "3.62");
+  check("version63: app version is 3.63", sandbox.APP_VERSION, "3.63");
   // Escape closes it the same way as X: back() first, hidden on popstate.
   const escBacksBefore = hist37.filter((c) => c[0] === "back").length;
   sandbox.document.listeners.keydown[0]({ key: "Escape" });
@@ -3929,6 +3974,194 @@ async function main() {
   // any local-only set (its counts upload on open).
   check("photo55: MOC import upserted its user_sets row", dbCalls.some((c) => c.table === "user_sets" && c.op === "upsert" && c.rows && c.rows.set_num === "MOC-264975"), true);
   check("photo55: MOC import upserted its set_parts rows", dbCalls.some((c) => c.table === "set_parts" && c.op === "upsert" && Array.isArray(c.rows) && c.rows.some((r) => r.user_set_id === "us-MOC-264975")), true);
+
+
+  // --- v3.63 — multi-hunter sync: delta writes (compare-and-swap),
+  // targeted remote rendering, dirty-flag re-pulls, empty-cloud
+  // guards, channel recovery. The cloud is a stateful store here so
+  // another hunter's write can really land between our read and write.
+  {
+    const prevUser63 = sandbox.user;
+    const prevBulkLists63 = sandbox.bulkLists;
+    const prevBulkIds63 = sandbox.LS.get("bf:bulkCloudIds", {});
+    const prevMerged63 = sandbox.bulkMergedThisSession;
+    sandbox.user = { id: "u-1", email: "josephvand@gmail.com" };
+    sandbox.navigator.onLine = true;
+    sandbox.LS.set("bf:outbox", []);
+    const meta63 = sandbox.sets.find((s) => s.key === "8961-1");
+    meta63.user_set_id = "us-8961-1";
+    sandbox.bulkViewId = null;
+    sandbox.setSelected(["8961-1"]);
+    const inv63 = sandbox.getInventory("8961-1");
+    const lot63 = { ...inv63.items.find((it) => it.id === "300126-3001-Black"), setKey: "8961-1" };
+    const setLocal63 = (n) => {
+      if (!sandbox.remainingBySet["8961-1"]) sandbox.remainingBySet["8961-1"] = sandbox.loadCounts("8961-1");
+      sandbox.remainingBySet["8961-1"][lot63.id] = n;
+      sandbox.saveCounts("8961-1", sandbox.remainingBySet["8961-1"]);
+    };
+    const cloudRow63 = () => cloudPartsStore.get("us-8961-1|" + lot63.id);
+    cloudPartsStore = new Map();
+    cloudPartsStore.set("us-8961-1|" + lot63.id, { user_set_id: "us-8961-1", part_key: lot63.id, qty_remaining: 5, qty_needed: lot63.qty });
+
+    // Two hunters, same lot, same moment: cloud 5, the other hunter's
+    // find lands first (5 -> 4), then our tap syncs. Absolute writes
+    // would land 4 and lose a find; the delta must land 3.
+    setLocal63(5);
+    cloudRow63().qty_remaining = 4;
+    sandbox.changeRemaining(lot63, -1);
+    await sleep(30);
+    check("sync63: simultaneous same-lot taps both count", cloudRow63().qty_remaining, 3);
+    check("sync63: delta op drained from the outbox", sandbox.outbox().length, 0);
+
+    // Clamp at zero: cloud already 0 (the other hunter finished the
+    // lot), our stale screen still shows 1 and we tap minus.
+    setLocal63(1);
+    cloudRow63().qty_remaining = 0;
+    sandbox.changeRemaining(lot63, -1);
+    await sleep(30);
+    check("sync63: remaining never goes negative", cloudRow63().qty_remaining, 0);
+    check("sync63: absorbed tap still drains", sandbox.outbox().length, 0);
+
+    // Clamp at full: cloud back at qty_needed, our undo tap is absorbed.
+    setLocal63(lot63.qty - 1);
+    cloudRow63().qty_remaining = lot63.qty;
+    sandbox.changeRemaining(lot63, +1);
+    await sleep(30);
+    check("sync63: remaining never exceeds qty needed", cloudRow63().qty_remaining, lot63.qty);
+
+    // Offline queue: two finds offline, two finds by another hunter
+    // meanwhile — reconnecting applies our deltas on top of theirs.
+    setLocal63(5);
+    cloudRow63().qty_remaining = 5;
+    sandbox.navigator.onLine = false;
+    sandbox.changeRemaining(lot63, -1);
+    sandbox.changeRemaining(lot63, -1);
+    check("sync63: offline finds queue as deltas", sandbox.outbox().map((o) => o.kind + ":" + o.delta), ["partDelta:-1", "partDelta:-1"]);
+    cloudRow63().qty_remaining = 3; // the other hunter found two
+    sandbox.navigator.onLine = true;
+    await sandbox.processOutbox();
+    check("sync63: offline deltas land on top of remote finds", cloudRow63().qty_remaining, 1);
+
+    // No cloud row yet: the delta op inserts its absolute fallback.
+    cloudPartsStore.delete("us-8961-1|" + lot63.id);
+    setLocal63(5);
+    sandbox.changeRemaining(lot63, -1);
+    await sleep(30);
+    check("sync63: missing cloud row inserts the local value", cloudRow63() && cloudRow63().qty_remaining, 4);
+
+    // A pending delta lot is protected from pulls, like pending
+    // absolute ops always were.
+    setLocal63(2);
+    sandbox.LS.set("bf:outbox", [{ kind: "partDelta", user_set_id: "us-8961-1", part_key: lot63.id, delta: -1, row: { part_key: lot63.id, qty_remaining: 2 } }]);
+    cloudRow63().qty_remaining = 0;
+    await sandbox.pullRemoteCounts(meta63);
+    check("sync63: pull keeps a pending delta lot", sandbox.remainingBySet["8961-1"][lot63.id], 2);
+    sandbox.LS.set("bf:outbox", []);
+    cloudPartsStore = null;
+
+    // Remote change updates cards in place — no full re-render, so
+    // scroll and card chunks survive another hunter's tap.
+    setLocal63(5);
+    setPartsRows = [{ part_key: lot63.id, qty_remaining: 2 }];
+    let fullRenders63 = 0;
+    const realRenderSetView63 = sandbox.renderSetView;
+    sandbox.renderSetView = () => { fullRenders63++; };
+    await sandbox.pullRemoteCounts(meta63);
+    sandbox.renderSetView = realRenderSetView63;
+    check("sync63: remote tap adopted", sandbox.remainingBySet["8961-1"][lot63.id], 2);
+    check("sync63: remote tap does not full-render the view", fullRenders63, 0);
+
+    // Empty cloud read never resets counts to full.
+    setPartsRows = [];
+    await sandbox.pullRemoteCounts(meta63);
+    check("sync63: empty cloud pull keeps local counts", sandbox.remainingBySet["8961-1"][lot63.id], 2);
+
+    // An event mid-pull re-pulls instead of being dropped: the first
+    // pull reads stale rows (gated), the event fires during it, the
+    // re-pull reads fresh rows.
+    setLocal63(5);
+    setPartsRows = [{ part_key: lot63.id, qty_remaining: 4 }];
+    let openGate63;
+    partsSelectGate = new Promise((r) => { openGate63 = r; });
+    const firstPull63 = sandbox.pullRemoteCounts(meta63);
+    await sleep(10);
+    fireParts({ new: { user_set_id: "us-8961-1", part_key: lot63.id, qty_remaining: 2 } });
+    setPartsRows = [{ part_key: lot63.id, qty_remaining: 2 }];
+    partsSelectGate = null;
+    openGate63();
+    await firstPull63;
+    await sleep(30);
+    check("sync63: mid-pull event re-pulls to the fresh value", sandbox.remainingBySet["8961-1"][lot63.id], 2);
+    setPartsRows = [];
+
+    // Bulk list: simultaneous scans of the same piece both count;
+    // removes are deltas too, and taking the cloud row to zero
+    // deletes it.
+    sandbox.bulkLists = [];
+    sandbox.saveBulkLists();
+    sandbox.LS.set("bf:bulkCloudIds", {});
+    sandbox.bulkMergedThisSession = {};
+    const bl63 = sandbox.createBulkList("Hunt 63");
+    await sleep(30); // first-login cloud create lands
+    const blCloud63 = sandbox.bulkCloudIds()[bl63.id];
+    bl63.parts = [{ part: "3001", name: "Brick 2 x 4", colour: "Black", qty: 3, img: "" }];
+    sandbox.saveBulkLists();
+    cloudBulkStore = new Map();
+    cloudBulkStore.set(blCloud63 + "|3001|Black", { list_id: blCloud63, part: "3001", colour: "Black", qty: 4 }); // other hunter scanned one
+    sandbox.addScannedPart(bl63.id, "3001", "Brick 2 x 4", "Black");
+    await sleep(30);
+    check("sync63: simultaneous scans both count", cloudBulkStore.get(blCloud63 + "|3001|Black").qty, 5);
+    sandbox.removeScannedPart(bl63.id, "3001", "Black", 2);
+    await sleep(30);
+    check("sync63: bulk remove is a delta, not an overwrite", cloudBulkStore.get(blCloud63 + "|3001|Black").qty, 3);
+    sandbox.removeScannedPart(bl63.id, "3001", "Black", 5);
+    await sleep(30);
+    check("sync63: bulk delta to zero deletes the cloud row", cloudBulkStore.has(blCloud63 + "|3001|Black"), false);
+    cloudBulkStore = null;
+
+    // Delete-all adoption: after this device's merge, an empty cloud
+    // list means another device deleted every row.
+    bl63.parts = [{ part: "3001", name: "Brick 2 x 4", colour: "Black", qty: 3, img: "" }];
+    sandbox.saveBulkLists();
+    cloudBulkItemsRows = [];
+    await sandbox.pullBulkListItems(bl63);
+    check("sync63: remote delete-all empties the local list", bl63.parts.length, 0);
+    // Before the merge, empty still means "not uploaded yet".
+    const bl63b = { id: "bl-63b", name: "Hunt 63b", created: Date.now(), parts: [{ part: "3001", name: "Brick 2 x 4", colour: "Red", qty: 2, img: "" }] };
+    sandbox.bulkLists.push(bl63b);
+    sandbox.saveBulkLists();
+    const ids63 = sandbox.bulkCloudIds();
+    ids63[bl63b.id] = "blc-hunt63b";
+    sandbox.LS.set("bf:bulkCloudIds", ids63);
+    await sandbox.pullBulkListItems(bl63b);
+    check("sync63: pre-merge empty cloud keeps local parts", bl63b.parts.length, 1);
+    cloudBulkItemsRows = null;
+
+    // Channel recovery: an errored channel rejoins on its own; an
+    // intentional unsubscribe never does.
+    sandbox.unsubscribeLive();
+    sandbox.liveRetryDelayMs = 10;
+    sandbox.subscribeLive();
+    const ch63 = mockChannels[mockChannels.length - 1];
+    const chansBefore63 = mockChannels.length;
+    ch63._statusCb("CHANNEL_ERROR");
+    await sleep(60);
+    check("sync63: errored channel resubscribes itself", mockChannels.length > chansBefore63 && !!sandbox.liveChannel, true);
+    const ch63b = mockChannels[mockChannels.length - 1];
+    sandbox.unsubscribeLive();
+    const chansBefore63b = mockChannels.length;
+    ch63b._statusCb("CLOSED");
+    await sleep(60);
+    check("sync63: intentional unsubscribe stays unsubscribed", mockChannels.length, chansBefore63b);
+    sandbox.liveRetryDelayMs = 5000;
+
+    sandbox.user = prevUser63;
+    sandbox.bulkLists = prevBulkLists63;
+    sandbox.saveBulkLists();
+    sandbox.LS.set("bf:bulkCloudIds", prevBulkIds63);
+    sandbox.bulkMergedThisSession = prevMerged63;
+    sandbox.LS.set("bf:outbox", []);
+  }
 
   invokeHandler = null;
 
