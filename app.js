@@ -1,4 +1,4 @@
-/* Bulk Finder v3.66 — multi-set LEGO bulk-hunt tracker.
+/* Bulk Finder v3.67 — multi-set LEGO bulk-hunt tracker.
  *
  * Single-page app, no framework. Static files on GitHub Pages.
  * Backend: Supabase (Postgres + Auth). The app is LOCAL-FIRST:
@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '3.66';
+var APP_VERSION = '3.67';
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -406,6 +406,17 @@ function kindaStateFor(item) {
     covered: left > 0 && kinda >= left,
     badge: kinda <= 0 ? '' : (left > 0 && kinda >= left ? 'covered by kinda' : kinda + '/' + left + ' kinda')
   };
+}
+// Which list section a card belongs in (v3.67): no kinda stays in
+// the main list, partial kinda goes to Semi-covered, fully covered
+// to Covered — both below main, above Find later. Toggle off (or a
+// done lot, whose effective kinda is 0) means main, data untouched.
+function kindaSectionFor(item) {
+  if (isBottomed(partKeyOf(item))) return 'bottom';
+  if (!kindaOn) return 'main';
+  var st = kindaStateFor(item);
+  if (st.kinda <= 0) return 'main';
+  return st.covered ? 'covered' : 'semi';
 }
 function setRawKinda(lot, nextRaw, queueCloud) {
   nextRaw = Math.max(0, Math.floor(Number(nextRaw) || 0));
@@ -1304,7 +1315,7 @@ async function pullRemoteCounts(meta) {
       // filters kept out of the view entirely that now belongs in it.
       rebuildCatCounts();
       var pendingKeys = {};
-      viewPending.concat(bottomPending).forEach(function (it) { pendingKeys[cardKeyFor(it)] = true; });
+      viewPending.concat(semiPending, coveredPending, bottomPending).forEach(function (it) { pendingKeys[cardKeyFor(it)] = true; });
       var seenCards = {};
       var needsFullRender = false;
       changedLots.forEach(function (it) {
@@ -2942,10 +2953,15 @@ function renderProgress() {
  * already carry loading="lazy", so only on-screen cards fetch photos. */
 var CARD_CHUNK = 120;
 var viewPending = [];    // ordered items not yet rendered in this view
+var semiPending = [];    // semi-covered by kinda, own section (v3.67)
+var coveredPending = []; // covered by kinda, own section (v3.67)
 var bottomPending = [];  // bottomed items not yet rendered, Find later
 var viewRenderedKeys = {}; // card keys already in the DOM this view (v3.63 remote updates)
 var viewMainGrid = null; // the one card-grid for the main list, this view
+var semiGrid = null;     // semi-covered-by-kinda grid (v3.67)
+var coveredGrid = null;  // covered-by-kinda grid (v3.67)
 var findLaterGrid = null; // the Find later grid, created on first bottom card
+var sectionBanners = {}; // section key -> banner element, for insert order
 var viewSentinel = null; // the "Show more" footer, kept last in the view
 var viewMoreBtn = null;
 var viewObserver = null; // IntersectionObserver auto-loading next batches
@@ -3283,10 +3299,15 @@ function renderSetView() {
   if (viewObserver) { viewObserver.disconnect(); viewObserver = null; }
   view.innerHTML = '';
   viewPending = [];
+  semiPending = [];
+  coveredPending = [];
   bottomPending = [];
   viewRenderedKeys = {};
   viewMainGrid = null;
+  semiGrid = null;
+  coveredGrid = null;
   findLaterGrid = null;
+  sectionBanners = {};
   viewSentinel = null;
   viewMoreBtn = null;
   if (!selectedKeys.length || !items.length) {
@@ -3324,18 +3345,29 @@ function renderSetView() {
   // one card per like piece when several sets are selected. Bottomed
   // pieces bypass every filter and always render in Find later.
   var list = viewList();
-  var main = [], bottom = [];
+  var main = [], semi = [], covered = [], bottom = [];
   list.forEach(function (it) {
     if (isBottomed(partKeyOf(it))) bottom.push(it);
-    else if (cardMatches(it)) main.push(it);
+    else if (cardMatches(it)) {
+      // v3.67: kinda cards sink below the main list into their own
+      // sections — semi-covered first, fully covered at the bottom
+      // of the kinda area, Find later last of all.
+      var sec = kindaSectionFor(it);
+      if (sec === 'semi') semi.push(it);
+      else if (sec === 'covered') covered.push(it);
+      else main.push(it);
+    }
   });
+  // The active sort applies inside every section, same as main.
   viewPending = sortViewList(main);
+  semiPending = sortViewList(semi);
+  coveredPending = sortViewList(covered);
   bottomPending = sortViewList(bottom);
   // v3.44 — a price sort with no prices loaded is just volume order;
   // fetch them on demand and say so (or say why they didn't load).
   var priceNote = (viewSort === 'priceAsc' || viewSort === 'priceDesc') ? viewPriceNote(main.concat(bottom)) : null;
   if (priceNote) view.appendChild(el('p', 'muted', priceNote));
-  if (!viewPending.length && !bottomPending.length) {
+  if (!viewPending.length && !semiPending.length && !coveredPending.length && !bottomPending.length) {
     view.appendChild(el('p', 'muted', 'No pieces match these filters — try widening the type or colour.'));
   } else {
     renderNextChunk();
@@ -3365,37 +3397,80 @@ function renderSetView() {
   renderSets(); // sidebar progress numbers
 }
 
-// The one grid for the main list, created the first time a main card
-// is rendered; the Find later grid the same way, with its banner.
-function ensureMainGrid() {
-  if (viewMainGrid) return viewMainGrid;
+// The one grid per section, created the first time a card in that
+// section renders; kinda sections and Find later get banners.
+// Section order is always main, semi-covered, covered, Find later —
+// a grid created late (a card moved sections on a tap) inserts
+// before any later section's banner instead of appending at the end.
+var SECTION_ORDER = ['main', 'semi', 'covered', 'bottom'];
+var SECTION_BANNERS = {
+  semi: ['SEMI-COVERED BY KINDA', 'Pieces with a semi-correct placeholder for some of what is left — still hunting the rest.'],
+  covered: ['COVERED BY KINDA', 'Every piece left has a semi-correct placeholder. Tap the badge on a card to accept them as found.'],
+  bottom: ['FIND LATER', 'Pieces you set aside — they stay here no matter what the filters say. Hold one again to bring it back.']
+};
+function sectionGrid(key) {
+  if (key === 'main') return viewMainGrid;
+  if (key === 'semi') return semiGrid;
+  if (key === 'covered') return coveredGrid;
+  return findLaterGrid;
+}
+function ensureSectionGrid(key) {
+  var existing = sectionGrid(key);
+  if (existing) return existing;
+  var view = $('setView');
   var grid = el('div', 'card-grid');
-  $('setView').appendChild(grid);
-  viewMainGrid = grid;
+  grid.dataset.section = key;
+  var nodes = [];
+  if (SECTION_BANNERS[key]) {
+    var banner = el('h3', key === 'bottom' ? 'find-later-banner' : 'kinda-section-banner', SECTION_BANNERS[key][0]);
+    var note = el('p', 'tier-note', SECTION_BANNERS[key][1]);
+    sectionBanners[key] = banner;
+    nodes = [banner, note, grid];
+  } else {
+    nodes = [grid];
+  }
+  // Insert before the first later section already in the DOM, else
+  // before the sentinel, else at the end.
+  var anchor = null;
+  for (var i = SECTION_ORDER.indexOf(key) + 1; i < SECTION_ORDER.length && !anchor; i++) {
+    anchor = sectionBanners[SECTION_ORDER[i]] || sectionGrid(SECTION_ORDER[i]);
+  }
+  if (!anchor) anchor = viewSentinel;
+  nodes.forEach(function (n) {
+    if (anchor && anchor.parentNode === view) view.insertBefore(n, anchor);
+    else view.appendChild(n);
+  });
+  if (key === 'main') viewMainGrid = grid;
+  else if (key === 'semi') semiGrid = grid;
+  else if (key === 'covered') coveredGrid = grid;
+  else findLaterGrid = grid;
   return grid;
 }
-function ensureFindLaterGrid() {
-  if (findLaterGrid) return findLaterGrid;
-  var view = $('setView');
-  view.appendChild(el('h3', 'find-later-banner', 'FIND LATER'));
-  view.appendChild(el('p', 'tier-note', 'Pieces you set aside — they stay here no matter what the filters say. Hold one again to bring it back.'));
-  var grid = el('div', 'card-grid');
-  view.appendChild(grid);
-  findLaterGrid = grid;
-  return grid;
+function ensureMainGrid() { return ensureSectionGrid('main'); }
+function ensureFindLaterGrid() { return ensureSectionGrid('bottom'); }
+function pendingFor(key) {
+  if (key === 'main') return viewPending;
+  if (key === 'semi') return semiPending;
+  if (key === 'covered') return coveredPending;
+  return bottomPending;
+}
+function totalPending() {
+  return viewPending.length + semiPending.length + coveredPending.length + bottomPending.length;
 }
 
-// Render the next batch of cards. The sentinel stays last in the view:
-// the main list drains first, then Find later, in the same batches.
+// Render the next batch of cards. The sentinel stays last in the
+// view: sections drain in order — main, semi-covered, covered,
+// Find later — in the same batches.
 function renderNextChunk() {
   var view = $('setView');
-  var n = Math.min(CARD_CHUNK, viewPending.length);
-  for (var i = 0; i < n; i++) {
-    ensureMainGrid().appendChild(buildCard(viewPending.shift()));
-  }
-  var m = Math.min(CARD_CHUNK - n, bottomPending.length);
-  for (var j = 0; j < m; j++) {
-    ensureFindLaterGrid().appendChild(buildCard(bottomPending.shift()));
+  var budget = CARD_CHUNK;
+  for (var s = 0; s < SECTION_ORDER.length && budget > 0; s++) {
+    var queue = pendingFor(SECTION_ORDER[s]);
+    var n = Math.min(budget, queue.length);
+    for (var i = 0; i < n; i++) {
+      ensureSectionGrid(SECTION_ORDER[s]).appendChild(buildCard(queue.shift()));
+    }
+    budget -= n;
   }
   if (viewSentinel) view.appendChild(viewSentinel);
   updateViewMore();
@@ -3403,12 +3478,12 @@ function renderNextChunk() {
 
 function updateViewMore() {
   if (!viewSentinel || !viewMoreBtn) return;
-  if (!viewPending.length && !bottomPending.length) {
+  if (!totalPending()) {
     if (viewObserver) { viewObserver.disconnect(); viewObserver = null; }
     viewSentinel.hidden = true;
     return;
   }
-  viewMoreBtn.textContent = 'Show more (' + (viewPending.length + bottomPending.length) + ' left)';
+  viewMoreBtn.textContent = 'Show more (' + totalPending() + ' left)';
 }
 
 // BrickLink colour ids for the display colours (from Rebrickable's
@@ -4243,6 +4318,8 @@ function buildCard(item) {
   var rem = remOf(item);
   var card = el('article', 'card' + (rem === 0 ? ' done' : ''));
   card.dataset.key = cardKeyFor(item);
+  card.dataset.section = kindaSectionFor(item);
+  card._item = item;
   viewRenderedKeys[card.dataset.key] = true;
   if (kindaOn) {
     var kst = kindaStateFor(item);
@@ -4638,7 +4715,29 @@ function updateOneCard(item) {
   var view = viewItemForCard(item);
   var rem = remOf(view);
   var card = document.querySelector('.card[data-key="' + CSS.escape(cardKeyFor(view)) + '"]');
-  if (!card) return; // card hidden by the current filter; progress still updated
+  if (!card) {
+    // Not rendered yet: if it sits in a pending queue, move it to
+    // the queue its kinda state now belongs in, in sort order.
+    var targetSec = kindaSectionFor(view);
+    SECTION_ORDER.forEach(function (sec) {
+      var q = pendingFor(sec);
+      for (var i = q.length - 1; i >= 0; i--) {
+        if (cardKeyFor(q[i]) === cardKeyFor(view)) {
+          var moved = q.splice(i, 1)[0];
+          if (sec !== targetSec) {
+            var tq = pendingFor(targetSec);
+            tq.push(moved);
+            var sorted = sortViewList(tq);
+            tq.length = 0;
+            sorted.forEach(function (x) { tq.push(x); });
+          } else {
+            q.splice(i, 0, moved);
+          }
+        }
+      }
+    });
+    return; // card hidden by the current filter; progress still updated
+  }
   card.classList.toggle('done', rem === 0);
   var left = card.querySelector('.left');
   if (left) left.textContent = leftText(view);
@@ -4669,6 +4768,24 @@ function updateOneCard(item) {
   }
   // If the tap moved the card out of the active filter, hide it.
   if (!cardMatches(view)) card.style.display = 'none';
+  // v3.67: a kinda tap can move the card between sections — put it
+  // in its new section's grid at its sorted spot among rendered
+  // cards, instead of leaving it stranded in the old section.
+  var newSec = kindaSectionFor(view);
+  if (card.dataset.section && card.dataset.section !== newSec && !bulkViewId) {
+    card.dataset.section = newSec;
+    var grid = ensureSectionGrid(newSec);
+    var before = null;
+    var kids = grid.children || [];
+    for (var i = 0; i < kids.length; i++) {
+      var other = kids[i]._item;
+      if (!other || kids[i] === card) continue;
+      if (sortViewList([view, other])[0] === other) { before = kids[i]; break; }
+    }
+    if (before) grid.insertBefore(card, before);
+    else grid.appendChild(card);
+    if (viewSentinel) $('setView').appendChild(viewSentinel);
+  }
 }
 
 /* ---------- Sidebar ---------- */
@@ -5536,10 +5653,15 @@ function renderBulkListView() {
   if (viewObserver) { viewObserver.disconnect(); viewObserver = null; }
   view.innerHTML = '';
   viewPending = [];
+  semiPending = [];
+  coveredPending = [];
   bottomPending = [];
   viewRenderedKeys = {};
   viewMainGrid = null;
+  semiGrid = null;
+  coveredGrid = null;
   findLaterGrid = null;
+  sectionBanners = {};
   viewSentinel = null;
   viewMoreBtn = null;
   if (!list) { bulkViewId = null; showEmpty(); return; }
@@ -6048,10 +6170,15 @@ function renderOptimizerView() {
   if (viewObserver) { viewObserver.disconnect(); viewObserver = null; }
   view.innerHTML = '';
   viewPending = [];
+  semiPending = [];
+  coveredPending = [];
   bottomPending = [];
   viewRenderedKeys = {};
   viewMainGrid = null;
+  semiGrid = null;
+  coveredGrid = null;
   findLaterGrid = null;
+  sectionBanners = {};
   viewSentinel = null;
   viewMoreBtn = null;
   if (!list) { optViewId = null; bulkViewId = null; showEmpty(); return; }

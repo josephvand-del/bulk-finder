@@ -751,3 +751,13 @@ input, select {
 }
 .build-kinda-btn:disabled { opacity: 0.35; cursor: default; }
 .build-kinda-badge { display: inline-block; }
+
+/* v3.67 — kinda section banners, amber like the covered ring */
+.kinda-section-banner {
+  color: #fff;
+  padding: 8px 12px;
+  border-radius: 6px;
+  font-size: 17px;
+  margin: 20px 0 4px;
+  background: #b26a00;
+}

@@ -3448,7 +3448,7 @@ async function main() {
   // v3.50: the sidebar footer shows the app version under Change
   // password, reading the same constant the header carries.
   check("version49: footer shows the app version", $("appVersion").textContent, "v" + sandbox.APP_VERSION);
-  check("version66: app version is 3.66", sandbox.APP_VERSION, "3.66");
+  check("version67: app version is 3.67", sandbox.APP_VERSION, "3.67");
   // Escape closes it the same way as X: back() first, hidden on popstate.
   const escBacksBefore = hist37.filter((c) => c[0] === "back").length;
   sandbox.document.listeners.keydown[0]({ key: "Escape" });
@@ -4550,6 +4550,58 @@ async function main() {
     check("instr66: saves on pagehide", instrSrc66.includes("pagehide"), true);
   }
 
+
+  // --- v3.67 — kinda sections: main, semi-covered, covered,
+  // Find later last; active sort applies inside each section.
+  {
+    sandbox.user = null;
+    sandbox.setKindaOn(true);
+    sandbox.LS.set("bf:bottom", []);
+    sandbox.statusFilter = "needed"; sandbox.colourFilter = "all"; sandbox.typeFilter = "all";
+    const inv67 = sandbox.getInventory("8961-1");
+    const big67 = inv67.items.filter((it) => it.qty >= 4).slice(0, 5);
+    const [mainLot67, semiLot67, covLotA67, covLotB67, bottomLot67] = big67;
+    inv67.items.forEach((it) => { sandbox.remainingBySet["8961-1"][it.id] = 0; });
+    big67.forEach((it) => { sandbox.remainingBySet["8961-1"][it.id] = it.qty; });
+    sandbox.saveCounts("8961-1", sandbox.remainingBySet["8961-1"]);
+    sandbox.kindaBySet["8961-1"] = {};
+    sandbox.kindaBySet["8961-1"][semiLot67.id] = 1; // partial
+    sandbox.kindaBySet["8961-1"][covLotA67.id] = covLotA67.qty; // covered
+    sandbox.kindaBySet["8961-1"][covLotB67.id] = covLotB67.qty; // covered
+    sandbox.saveKinda("8961-1");
+    sandbox.setBottomed(sandbox.partKeyOf({ ...bottomLot67, setKey: "8961-1" }), true);
+    const lot67 = (it) => ({ ...it, setKey: "8961-1" });
+    check("sect67: section of plain lot", sandbox.kindaSectionFor(lot67(mainLot67)), "main");
+    check("sect67: section of partial kinda", sandbox.kindaSectionFor(lot67(semiLot67)), "semi");
+    check("sect67: section of covered kinda", sandbox.kindaSectionFor(lot67(covLotA67)), "covered");
+    check("sect67: bottomed wins over kinda sections", sandbox.kindaSectionFor(lot67(bottomLot67)), "bottom");
+    sandbox.viewSort = "needDesc";
+    sandbox.setSelected(["8961-1"]);
+    while (sandbox.totalPending()) sandbox.renderNextChunk();
+    const view67 = $("setView");
+    const banners67 = view67.children.filter((n) => /banner/.test(n.className || "")).map((n) => n.textContent);
+    check("sect67: banner order", banners67, ["SEMI-COVERED BY KINDA", "COVERED BY KINDA", "FIND LATER"]);
+    const grids67 = view67.children.filter((n) => n.className === "card-grid");
+    check("sect67: four section grids", grids67.map((g) => g.dataset.section), ["main", "semi", "covered", "bottom"]);
+    const keysIn67 = (g) => g.children.map((c) => c.dataset.key);
+    check("sect67: main holds plain lot only", keysIn67(grids67[0]).some((k) => k.indexOf(mainLot67.id) >= 0), true);
+    check("sect67: semi holds partial lot", keysIn67(grids67[1]).length, 1);
+    check("sect67: covered holds both covered lots", keysIn67(grids67[2]).length, 2);
+    // needDesc inside covered: bigger need first.
+    const covNeeds67 = grids67[2].children.map((c) => sandbox.remOf(c._item));
+    check("sect67: sort applies inside covered", covNeeds67, covNeeds67.slice().sort((a, b) => b - a));
+    check("sect67: find later holds bottomed lot", keysIn67(grids67[3]).some((k) => k.indexOf(bottomLot67.id) >= 0), true);
+    // Toggle off: no kinda sections, cards back in main, data kept.
+    sandbox.setKindaOn(false);
+    while (sandbox.totalPending()) sandbox.renderNextChunk();
+    const gridsOff67 = $("setView").children.filter((n) => n.className === "card-grid");
+    check("sect67: toggle off sections", gridsOff67.map((g) => g.dataset.section), ["main", "bottom"]);
+    check("sect67: toggle off keeps kinda data", sandbox.rawKindaOfLot(lot67(covLotA67)), covLotA67.qty);
+    sandbox.setKindaOn(true);
+    sandbox.LS.set("bf:bottom", []);
+    sandbox.kindaBySet["8961-1"] = {}; sandbox.saveKinda("8961-1");
+    sandbox.viewSort = "volAsc";
+  }
 
   invokeHandler = null;
 
