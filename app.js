@@ -1,4 +1,4 @@
-/* Bulk Finder v3.67 — multi-set LEGO bulk-hunt tracker.
+/* Bulk Finder v3.68 — multi-set LEGO bulk-hunt tracker.
  *
  * Single-page app, no framework. Static files on GitHub Pages.
  * Backend: Supabase (Postgres + Auth). The app is LOCAL-FIRST:
@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '3.67';
+var APP_VERSION = '3.68';
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -471,6 +471,17 @@ function kindaSectionFor(item) {
   var st = kindaStateFor(item);
   if (st.kinda <= 0) return 'main';
   return st.covered ? 'covered' : 'semi';
+}
+// Build-list row order within each type > colour group (v3.68):
+// still looking (no kinda) 0, semi-covered 1, covered by kinda 2,
+// completely done (Need 0) 3 at the bottom. Toggle off collapses
+// semi/covered into still-looking; done still sinks.
+function buildRowRank(lot) {
+  if (remOf(lot) === 0) return 3;
+  if (!kindaOn) return 0;
+  var st = kindaStateFor(lot);
+  if (st.kinda <= 0) return 0;
+  return st.covered ? 2 : 1;
 }
 function setRawKinda(lot, nextRaw, queueCloud) {
   nextRaw = Math.max(0, Math.floor(Number(nextRaw) || 0));
@@ -4095,10 +4106,14 @@ function toggleBuildPanel() {
 function renderBuildPanel() {
   if (!buildPanel || !buildSetNum) return;
   var inv = getInventory(buildSetNum);
+  // v3.68: rows move between order groups on tap; keep the panel's
+  // scroll spot instead of jumping back to the top on re-render.
+  var keepScroll = buildPanel.scrollTop || 0;
   buildPanel.innerHTML = '';
   buildPanel.appendChild(el('h3', 'build-panel-title', 'Build list — ' + buildSetName));
   if (!inv) {
     buildPanel.appendChild(el('p', 'build-panel-need', 'No parts list for this set yet.'));
+    buildPanel.scrollTop = keepScroll;
     return;
   }
   var lots = inv.items.map(function (lot) {
@@ -4168,13 +4183,17 @@ function renderBuildPanel() {
     });
     colours.forEach(function (c) {
       buildPanel.appendChild(el('div', 'build-colour', c));
-      byColour[c].forEach(function (lot) { buildPanel.appendChild(buildRow(lot)); });
+      // v3.68: stable sort by buildRowRank — original order kept
+      // inside each rank, grouping/filters untouched.
+      byColour[c].slice().sort(function (a, b) { return buildRowRank(a) - buildRowRank(b); })
+        .forEach(function (lot) { buildPanel.appendChild(buildRow(lot)); });
     });
   });
   var closeBtn = el('button', 'btn btn-quiet build-mark-all', 'Close build list');
   closeBtn.type = 'button';
   closeBtn.addEventListener('click', function () { setBuildPanelOpen(false); });
   buildPanel.appendChild(closeBtn);
+  buildPanel.scrollTop = keepScroll;
 }
 function fillBuildFilterSelect(sel, allLabel, values, left, current) {
   sel.innerHTML = '';

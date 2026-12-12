@@ -3454,7 +3454,7 @@ async function main() {
   // v3.50: the sidebar footer shows the app version under Change
   // password, reading the same constant the header carries.
   check("version49: footer shows the app version", $("appVersion").textContent, "v" + sandbox.APP_VERSION);
-  check("version67: app version is 3.67", sandbox.APP_VERSION, "3.67");
+  check("version68: app version is 3.68", sandbox.APP_VERSION, "3.68");
   // Escape closes it the same way as X: back() first, hidden on popstate.
   const escBacksBefore = hist37.filter((c) => c[0] === "back").length;
   sandbox.document.listeners.keydown[0]({ key: "Escape" });
@@ -4618,6 +4618,51 @@ async function main() {
     check("colour67: Red filter matches any-colour pictured red",
       sandbox.cardMatches({ id: "1-3001-Bright_Red", colour: "", any: true, qty: 2, setKey: "8961-1", cat: "Bricks" }), true);
     sandbox.colourFilter = "all";
+  }
+
+  // --- v3.68 — build list row order within type > colour:
+  // still looking, semi-covered, covered, done at bottom.
+  {
+    sandbox.user = null;
+    sandbox.setKindaOn(true);
+    const inv68 = sandbox.getInventory("8961-1");
+    const byPart68 = (n) => inv68.items.find((it) => sandbox.partNumOf(it) === n);
+    // Plates > Black group from Joseph's screenshot, original order:
+    // 63868, 60470, 3020, 4032, 88072, 4162.
+    inv68.items.forEach((it) => { sandbox.remainingBySet["8961-1"][it.id] = 0; });
+    sandbox.remainingBySet["8961-1"][byPart68("3020").id] = 2;  // still looking
+    sandbox.remainingBySet["8961-1"][byPart68("4162").id] = 2;  // semi (kinda 1)
+    sandbox.remainingBySet["8961-1"][byPart68("88072").id] = 2; // covered (kinda 2)
+    sandbox.saveCounts("8961-1", sandbox.remainingBySet["8961-1"]);
+    sandbox.kindaBySet["8961-1"] = {};
+    sandbox.kindaBySet["8961-1"][byPart68("4162").id] = 1;
+    sandbox.kindaBySet["8961-1"][byPart68("88072").id] = 2;
+    sandbox.saveKinda("8961-1");
+    const lot68 = (n) => ({ ...byPart68(n), setKey: "8961-1" });
+    check("order68: rank still looking", sandbox.buildRowRank(lot68("3020")), 0);
+    check("order68: rank semi-covered", sandbox.buildRowRank(lot68("4162")), 1);
+    check("order68: rank covered", sandbox.buildRowRank(lot68("88072")), 2);
+    check("order68: rank done", sandbox.buildRowRank(lot68("63868")), 3);
+    sandbox.openBuildPanel("8961-1", "Crystal Sweeper");
+    sandbox.buildTypeFilter = "Plates"; sandbox.buildColourFilter = "Black";
+    sandbox.buildPanel.scrollTop = 123;
+    sandbox.renderBuildPanel();
+    const rowParts68 = () => [...sandbox.buildPanel.children]
+      .filter((c) => c.className.indexOf("build-row") === 0)
+      .map((r) => r.children.find((c) => c.className === "build-row-text").children[0].textContent.replace("Part ", ""));
+    check("order68: still, semi, covered, done", rowParts68(),
+      ["3020", "4162", "88072", "63868", "60470", "4032"]);
+    check("order68: scroll spot kept on re-render", sandbox.buildPanel.scrollTop, 123);
+    // Toggle off: covered/semi collapse into still-looking (original
+    // order among Need>0), done still at bottom, kinda data kept.
+    sandbox.setKindaOn(false);
+    sandbox.renderBuildPanel();
+    check("order68: toggle off order", rowParts68(),
+      ["3020", "88072", "4162", "63868", "60470", "4032"]);
+    check("order68: toggle off keeps kinda data", sandbox.rawKindaOfLot(lot68("88072")), 2);
+    sandbox.setKindaOn(true);
+    sandbox.buildTypeFilter = "all"; sandbox.buildColourFilter = "all";
+    sandbox.kindaBySet["8961-1"] = {}; sandbox.saveKinda("8961-1");
   }
 
   invokeHandler = null;
