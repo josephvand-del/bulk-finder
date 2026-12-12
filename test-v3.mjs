@@ -313,7 +313,7 @@ async function main() {
   // Boot: logged-in session, no sets yet.
   await doc.listeners["DOMContentLoaded"][0]();
   check("boot: user logged in", sandbox.user && sandbox.user.email, "josephvand@gmail.com");
-  check("boot: 8961-1 inventory embedded", sandbox.getInventory("8961-1").lots, 138);
+  check("boot: 8961-1 inventory embedded", sandbox.getInventory("8961-1").lots, 139);
 
   // v3.24 "Displayed" columns control: desktop default 5, phone default 2,
   // each saved separately on this device, resize switches bands.
@@ -352,7 +352,7 @@ async function main() {
   // Seed the starter set (as the sidebar button does).
   await sandbox.addSeedSet();
   check("seed: sets has 8961-1", sandbox.sets.map((s) => s.key), ["8961-1"]);
-  check("seed: 138 lots loaded", sandbox.items.length, 138);
+  check("seed: 139 lots loaded", sandbox.items.length, 139);
 
   // v3.62 — the seed buttons are Joseph's migration path only: a
   // brand-new account sees a generic first run, no copy about his
@@ -375,7 +375,7 @@ async function main() {
   sandbox.user = { id: "u-1", email: "josephvand@gmail.com" };
   await sandbox.addSeedSet();
   check("seed62: sets has 8961-1 again", sandbox.sets.map((s) => s.key), ["8961-1"]);
-  check("seed62: 138 lots loaded again", sandbox.items.length, 138);
+  check("seed62: 139 lots loaded again", sandbox.items.length, 139);
 
   // v3.1 type merges: the dropdown is built from the real app code.
   sandbox.rebuildTypeSelect();
@@ -590,8 +590,8 @@ async function main() {
 
   // Combined view across the embedded set and an imported set (v2.0 regression).
   sandbox.setSelected(["8961-1", "10294-1"]);
-  check("combined: both sets' lots", sandbox.items.length, 141);
-  check("combined: totals", [sandbox.totals().found, sandbox.totals().total, sandbox.totals().lots], [0, 440, 141]);
+  check("combined: both sets' lots", sandbox.items.length, 142);
+  check("combined: totals", [sandbox.totals().found, sandbox.totals().total, sandbox.totals().lots], [0, 440, 142]);
   check("combined: picker label", doc.getElementById("setPickerBtn").textContent, "Sets: 2 of 3");
 
   // v3.3 — multi-device login + live sync.
@@ -925,7 +925,7 @@ async function main() {
 
   // v3.9 — no "Starter set" heading or blurb in the sidebar.
   check("layout: no Starter set heading", html.includes("<h3>Starter set</h3>"), false);
-  check("layout: no starter-set blurb", html.includes("The full 138-lot, 430-piece list"), false);
+  check("layout: no starter-set blurb", html.includes("The full 139-lot, 430-piece list"), false);
   check("layout: noSetsMsg names no starter set", html.includes("or use the starter set"), false);
   check("layout: empty state names no starter set", html.includes("Add the starter set"), false);
   check("layout: seed button still present", html.includes('id="seedBtn"'), true);
@@ -1408,7 +1408,7 @@ async function main() {
   check("build: type groups include Small pieces", panelText("build-type").includes("Small pieces"), true);
   check("build: colour groups include Black", panelText("build-colour").includes("Black"), true);
   const buildRows = [...sandbox.buildPanel.children].filter((c) => c.className.indexOf("build-row") === 0);
-  check("build: one row per lot", buildRows.length, 138);
+  check("build: one row per lot", buildRows.length, 139);
   const zeroRow = buildRows.find((r) => [...r.children].some((c) => c.className === "build-row-need" && c.textContent === "Need 0"));
   check("build: the found lot shows Need 0", !!zeroRow, true);
   const zeroSteps = []; (function walk66(r){ (r.children||[]).forEach((c)=>{ if(c.className==="build-step-btn") zeroSteps.push(c); walk66(c); }); })(zeroRow);
@@ -1427,7 +1427,7 @@ async function main() {
   check("build: mark-all zeroes every lot", Object.values(sandbox.LS.get("bf:counts:8961-1", {})).every((v) => v === 0), true);
   const bulkOps = sandbox.outbox().filter((o) => o.kind === "bulk" && o.user_set_id === "us-8961-1");
   check("build: mark-all queues one bulk sync", bulkOps.length, 1);
-  check("build: bulk sync carries all lots", bulkOps[0].rows.length, 138);
+  check("build: bulk sync carries all lots", bulkOps[0].rows.length, 139);
   check("build: panel shows everything complete", panelText("build-panel-need"), ["Nothing needed — everything is complete."]);
   check("build: close hook sees the dirty panel", sandbox.buildDirty, true);
   sandbox.__bfOnInstrClose();
@@ -1526,7 +1526,7 @@ async function main() {
   const buildRowCount = () => [...sandbox.buildPanel.children].filter((c) => c.className.indexOf("build-row") === 0).length;
   check("buildfilter: colour options", buildColourSel().children.map((o) => o.value), ["all", "Black", "Dark Grey", "Light Grey", "White", "Clear", "Blue", "Yellow", "Lime Green", "Orange", "Trans-Red", "Red", "Trans-Orange", "Trans-Blue", "Trans-Green", "Trans-Brown", "Tan"]);
   check("buildfilter: type options", buildTypeSel().children.map((o) => o.value), ["all", "Bricks", "Small pieces", "Plates", "Technic Axles", "Technic Bricks", "Miscellaneous", "Sloped Bricks", "Wheels and Tyres", "Technic Special", "Minifig / Accessories", "Technic Beams", "Bars, Ladders and Fences", "String, Bands and Reels", "Plates Special", "Technic Steering, Suspension and Engine", "Flags, Banners and Signs", "Windows and Doors", "Plates Round Curved and Dishes", "Bricks Curved", "Transportation - Land", "Bricks Round and Cones", "Stickers", "Hinges, Arms and Turntables"]);
-  check("buildfilter: all rows at first", buildRowCount(), 138);
+  check("buildfilter: all rows at first", buildRowCount(), 139);
   buildColourSel().value = "Black";
   buildColourSel().listeners.change[0]();
   check("buildfilter: Black shows its 28 lots incl any-colour pictured Black (v3.67)", buildRowCount(), 28);
@@ -1549,7 +1549,7 @@ async function main() {
   check("buildfilter: Small pieces alone shows 22 lots", buildRowCount(), 22);
   buildTypeSel().value = "all";
   buildTypeSel().listeners.change[0]();
-  check("buildfilter: back to all rows", buildRowCount(), 138);
+  check("buildfilter: back to all rows", buildRowCount(), 139);
   buildColourSel().value = "Black";
   buildColourSel().listeners.change[0]();
   sandbox.openBuildPanel("10305-1", "Test Set 2");
@@ -1571,10 +1571,10 @@ async function main() {
   }
   sandbox.setSelected(["8961-1", "10305-1"]);
   const lot8961c = (id) => sandbox.items.find((it) => it.id === id && it.setKey === "8961-1");
-  check("merge: raw lots are still per-set", sandbox.items.length, 140);
-  // 140 lots, two merges: the shared 3001 brick, and the two 62462 lots
+  check("merge: raw lots are still per-set", sandbox.items.length, 141);
+  // 141 lots, two merges: the shared 3001 brick, and the two 62462 lots
   // inside 8961-1 (same part, any colour) that merge with each other.
-  check("merge: the view merges the shared piece", sandbox.viewList().length, 138);
+  check("merge: the view merges the shared piece", sandbox.viewList().length, 139);
   const merged3001 = sandbox.viewList().find((it) => sandbox.partKeyOf(it) === "3001|Black");
   check("merge: one card for the shared piece", sandbox.viewList().filter((it) => sandbox.partKeyOf(it) === "3001|Black").length, 1);
   check("merge: grand total on the merged card", sandbox.leftText(merged3001), "6 of 19 left");
@@ -1634,7 +1634,7 @@ async function main() {
   check("merge: done everywhere reads done on the grand total", sandbox.leftText(sandbox.viewList().find((it) => sandbox.partKeyOf(it) === "3001|Black")), "✓ 0 of 19 — done");
   // Single-set view is unchanged: no merging inside one set.
   sandbox.setSelected(["8961-1"]);
-  check("merge: single set shows every lot", sandbox.viewList().length, 138);
+  check("merge: single set shows every lot", sandbox.viewList().length, 139);
   check("merge: the two 62462 lots stay separate in one set", sandbox.viewList().filter((it) => sandbox.partKeyOf(it) === "62462|").length, 2);
   sandbox.statusFilter = prevMStatus; sandbox.typeFilter = prevMType; sandbox.colourFilter = prevMColour;
 
@@ -1658,7 +1658,7 @@ async function main() {
   sandbox.LS.set("bf:counts:10307-1", counts10307);
   sandbox.LS.set("bf:huntPrefs", {});
   sandbox.setSelected(["8961-1", "10307-1"]);
-  check("fold61: raw lots are still per-set", sandbox.items.length, 139);
+  check("fold61: raw lots are still per-set", sandbox.items.length, 140);
   const folded6141 = sandbox.viewList().find((it) => sandbox.partKeyOf(it) === "6141|Black");
   check("fold61: one card for the folded piece", sandbox.viewList().filter((it) => sandbox.partKeyOf(it) === "6141|Black").length, 1);
   check("fold61: grand total on the folded card", sandbox.leftText(folded6141), "2 of 15 left");
@@ -1725,14 +1725,14 @@ async function main() {
     return n;
   };
   const setViewEl = () => sandbox.document.getElementById("setView");
-  check("batch: first batch is 10 cards, not all 138", countCards(setViewEl()), 10);
-  check("batch: 128 still pending", sandbox.viewPending.length, 128);
-  check("batch: button names the remainder", sandbox.viewMoreBtn.textContent, "Show more (128 left)");
+  check("batch: first batch is 10 cards, not all 139", countCards(setViewEl()), 10);
+  check("batch: 129 still pending", sandbox.viewPending.length, 129);
+  check("batch: button names the remainder", sandbox.viewMoreBtn.textContent, "Show more (129 left)");
   sandbox.viewMoreBtn.listeners.click[0]();
   check("batch: Show more renders the next 10", countCards(setViewEl()), 20);
-  check("batch: pending drops to 118", sandbox.viewPending.length, 118);
+  check("batch: pending drops to 119", sandbox.viewPending.length, 119);
   while (sandbox.viewPending.length) sandbox.renderNextChunk();
-  check("batch: draining renders all 138", countCards(setViewEl()), 138);
+  check("batch: draining renders all 139", countCards(setViewEl()), 139);
   check("batch: nothing pending after drain", sandbox.viewPending.length, 0);
   check("batch: marker hides when done", sandbox.viewSentinel.hidden, true);
   // v3.43 — no tier banners at all after a full drain.
@@ -1743,13 +1743,13 @@ async function main() {
   };
   walkH3(setViewEl());
   check("batch: no tier banners", tierBanners, []);
-  // Default chunk: 8961-1 alone renders 120 of 138, then the rest.
+  // Default chunk: 8961-1 alone renders 120 of 139, then the rest.
   sandbox.CARD_CHUNK = 120;
   sandbox.setSelected(["8961-1"]);
-  check("batch: default chunk renders 120 of 138", countCards(setViewEl()), 120);
-  check("batch: 18 pending at default chunk", sandbox.viewPending.length, 18);
+  check("batch: default chunk renders 120 of 139", countCards(setViewEl()), 120);
+  check("batch: 19 pending at default chunk", sandbox.viewPending.length, 19);
   sandbox.renderNextChunk();
-  check("batch: second chunk finishes the set", countCards(setViewEl()), 138);
+  check("batch: second chunk finishes the set", countCards(setViewEl()), 139);
   check("batch: marker hides at the end", sandbox.viewSentinel.hidden, true);
   sandbox.CARD_CHUNK = prevChunk;
   sandbox.statusFilter = prevStatus; sandbox.typeFilter = prevType; sandbox.colourFilter = prevColour;
@@ -1837,7 +1837,7 @@ async function main() {
   sandbox.LS.set("bf:deletedSets", {});
   setPartsRows = [];
   cloudSetRows = [
-    { set_num: "8961-1", set_name: "Crystal Sweeper", total_parts: 430, total_lots: 138, id: "us-8961-1" },
+    { set_num: "8961-1", set_name: "Crystal Sweeper", total_parts: 430, total_lots: 139, id: "us-8961-1" },
     { set_num: "10305-1", set_name: "Test Set 2", total_parts: 5, total_lots: 2, id: "us-10305" },
     { set_num: "10294-1", set_name: "Test Ship", total_parts: 10, total_lots: 3, id: "us-10294" },
     { set_num: "75419-1", set_name: "Death Star", total_parts: 9023, total_lots: 1135, id: "us-75419" },
@@ -1911,7 +1911,7 @@ async function main() {
   sandbox.saveCounts("8961-1", full8961b);
   sandbox.setSelected(["8961-1"]);
   let r = sandbox.remainingXml();
-  check("order-xml: 135 lines (138 lots - 1 done - 2 skipped)", r.lines, 135);
+  check("order-xml: 136 lines (139 lots - 1 done - 2 skipped)", r.lines, 136);
   check("order-xml: 416 pieces left", r.pieces, 416);
   check("order-xml: wraps in INVENTORY", r.xml.startsWith("<INVENTORY>") && r.xml.endsWith("</INVENTORY>"), true);
   check("order-xml: condition is new", r.xml.includes("<CONDITION>N</CONDITION>"), true);
@@ -1934,7 +1934,7 @@ async function main() {
   sandbox.saveCounts("10294-1", full94);
   sandbox.setSelected(["8961-1", "10294-1"]);
   r = sandbox.remainingXml();
-  check("order-xml: multi-set still 135 lines", r.lines, 135);
+  check("order-xml: multi-set still 136 lines", r.lines, 136);
   check("order-xml: multi-set 426 pieces", r.pieces, 426);
   const xml3001b = r.xml.slice(r.xml.indexOf("<ITEMID>3001</ITEMID>"), r.xml.indexOf("</ITEM>", r.xml.indexOf("<ITEMID>3001</ITEMID>")));
   check("order-xml: 3001 sums to 12 across both sets", xml3001b.includes("<MINQTY>12</MINQTY>"), true);
@@ -1945,7 +1945,7 @@ async function main() {
   sandbox.setSelected(["8961-1"]);
   const x = sandbox.remainingXml();
   const b = sandbox.remainingBsx();
-  check("order-bsx: 135 lines", b.lines, 135);
+  check("order-bsx: 136 lines", b.lines, 136);
   check("order-bsx: 416 pieces left", b.pieces, 416);
   check("order-bsx: wraps in BrickStoreXML", b.bsx.startsWith('<?xml version="1.0" encoding="UTF-8"?>') && b.bsx.includes("<BrickStoreXML>") && b.bsx.endsWith("</BrickStoreXML>"), true);
   check("order-bsx: has an Inventory", b.bsx.includes("<Inventory>") && b.bsx.includes("</Inventory>"), true);
@@ -2547,7 +2547,7 @@ async function main() {
   const full57 = sandbox.remainingXml();
   sandbox.ORDER_CHUNK_LINES = 5;
   const c5 = sandbox.remainingChunks();
-  check("order57: 135 lines split into 27 chunks of 5", c5.chunks.length, 27);
+  check("order57: 136 lines split into 28 chunks of 5", c5.chunks.length, 28);
   check("order57: every chunk is at most 5 lines", c5.chunks.every((c) => c.lines <= 5), true);
   check("order57: chunks hold exactly the full line count", c5.chunks.reduce((a, c) => a + c.lines, 0), full57.lines);
   const fullQty57 = parseBlXml(full57.xml).reduce((a, l) => a + l.qty, 0);
@@ -2566,19 +2566,19 @@ async function main() {
   const orderBtn57 = setView.children.find((c) => c.textContent === "Order remaining");
   orderBtn57.listeners.click[0]();
   check("order57: chunk row shows for a split list", sandbox.orderChunkRow.hidden, false);
-  check("order57: All + 27 chunk buttons", sandbox.orderChunkBtns.length, 28);
+  check("order57: All + 28 chunk buttons", sandbox.orderChunkBtns.length, 29);
   check("order57: chunk 1 is active on open", sandbox.orderChunkBtns[1].className.includes(" on"), true);
   check("order57: modal opens on chunk 1", sandbox.orderXmlText.value, sandbox.orderChunks[0].xml);
-  check("order57: summary names the chunk", sandbox.orderSummaryEl.textContent.includes("Chunk 1 of 27"), true);
+  check("order57: summary names the chunk", sandbox.orderSummaryEl.textContent.includes("Chunk 1 of 28"), true);
   sandbox.orderChunkBtns[2].listeners.click[0]();
   check("order57: tapping chunk 2 loads its XML", sandbox.orderXmlText.value, sandbox.orderChunks[1].xml);
   check("order57: chunk 2 is active after the tap", sandbox.orderChunkBtns[2].className.includes(" on"), true);
-  check("order57: chunk 2 file is named for the chunk", sandbox.remainingFileName("xml"), "bulk-finder-remaining-8961-1-chunk2of27.xml");
+  check("order57: chunk 2 file is named for the chunk", sandbox.remainingFileName("xml"), "bulk-finder-remaining-8961-1-chunk2of28.xml");
   sandbox.orderChunkBtns[0].listeners.click[0]();
   check("order57: All restores the full XML", sandbox.orderXmlText.value, full57.xml);
   check("order57: All file has no chunk suffix", sandbox.remainingFileName("xml"), "bulk-finder-remaining-8961-1.xml");
   sandbox.hideOrderModal();
-  // Back to the real chunk size: 135 lines is one chunk, the picker
+  // Back to the real chunk size: 136 lines is one chunk, the picker
   // hides and the modal looks exactly as before.
   sandbox.ORDER_CHUNK_LINES = 1000;
   orderBtn57.listeners.click[0]();
@@ -3454,7 +3454,7 @@ async function main() {
   // v3.50: the sidebar footer shows the app version under Change
   // password, reading the same constant the header carries.
   check("version49: footer shows the app version", $("appVersion").textContent, "v" + sandbox.APP_VERSION);
-  check("version68: app version is 3.68", sandbox.APP_VERSION, "3.68");
+  check("version69: app version is 3.69", sandbox.APP_VERSION, "3.69");
   // Escape closes it the same way as X: back() first, hidden on popstate.
   const escBacksBefore = hist37.filter((c) => c[0] === "back").length;
   sandbox.document.listeners.keydown[0]({ key: "Escape" });
@@ -4663,6 +4663,39 @@ async function main() {
     sandbox.setKindaOn(true);
     sandbox.buildTypeFilter = "all"; sandbox.buildColourFilter = "all";
     sandbox.kindaBySet["8961-1"] = {}; sandbox.saveKinda("8961-1");
+  }
+
+  // --- v3.69 — Crystal Sweeper cab plate: 3036 6x8 Dark Grey x1
+  // added, 3035 4x8 x2 -> x1, total stays 430 (139 lots).
+  {
+    const inv69 = sandbox.getInventory("8961-1");
+    const p35 = inv69.items.find((it) => sandbox.partNumOf(it) === "3035");
+    const p36 = inv69.items.find((it) => sandbox.partNumOf(it) === "3036");
+    check("plate69: 139 lots", inv69.items.length, 139);
+    check("plate69: total still 430", inv69.items.reduce((a, it) => a + it.qty, 0), 430);
+    check("plate69: 3035 now x1", p35 && p35.qty, 1);
+    check("plate69: 3036 Dark Grey Plates 6x8 x1",
+      p36 && [p36.qty, p36.colour, p36.cat, p36.dim], [1, "Dark Grey", "Plates", "6 \u00d7 8 studs"]);
+    // Existing progress: saved 3035 remaining 2 clamps to new qty 1;
+    // no saved 3036 key starts at Need 1. Kinda on 3035 survives.
+    const saved69 = {}; inv69.items.forEach((it) => { saved69[it.id] = it.qty; });
+    saved69[p35.id] = 2; delete saved69[p36.id];
+    sandbox.LS.set("bf:counts:8961-1", saved69);
+    const loaded69 = sandbox.loadCounts("8961-1");
+    check("plate69: saved 3035 remaining clamps to 1", loaded69[p35.id], 1);
+    check("plate69: new 3036 starts Need 1", loaded69[p36.id], 1);
+    sandbox.remainingBySet["8961-1"] = loaded69;
+    sandbox.saveCounts("8961-1", loaded69);
+    sandbox.openBuildPanel("8961-1", "Crystal Sweeper");
+    sandbox.buildTypeFilter = "Plates"; sandbox.buildColourFilter = "Dark Grey";
+    sandbox.renderBuildPanel();
+    const rows69 = [...sandbox.buildPanel.children]
+      .filter((c) => c.className.indexOf("build-row") === 0)
+      .map((r) => r.children.find((c) => c.className === "build-row-text").children[0].textContent + " " +
+        r.children.find((c) => c.className === "build-row-need").textContent);
+    check("plate69: build list Plates+Dark Grey shows 3036 Need 1",
+      rows69.some((t) => t.indexOf("Part 3036") >= 0 && t.indexOf("Need 1") >= 0), true);
+    sandbox.buildTypeFilter = "all"; sandbox.buildColourFilter = "all";
   }
 
   invokeHandler = null;
