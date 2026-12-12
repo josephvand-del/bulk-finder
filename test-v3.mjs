@@ -4539,6 +4539,15 @@ async function main() {
     sandbox.setKindaOn(true);
     sandbox.kindaBySet["8961-1"] = {}; sandbox.saveKinda("8961-1");
     sandbox.setBuildPanelOpen(false);
+    // Instructions resume (v3.66): saved spot captured before the
+    // scroll reset, saves suppressed until restore lands.
+    const instrSrc66 = fs.readFileSync(new URL("./instructions.js", import.meta.url), "utf8");
+    check("instr66: position key per set", sandbox.instrPosKey("8961-1"), "bf:instrPos:8961-1");
+    check("instr66: saved captured before scroll reset",
+      instrSrc66.indexOf("savedPos = parseInt") < instrSrc66.indexOf("$('instrPages').scrollTop = 0"), true);
+    check("instr66: save suppressed during open", instrSrc66.includes("if (!currentSet || suppressSave) return;"), true);
+    check("instr66: restore uses captured spot", instrSrc66.includes("c.scrollTop = savedPos"), true);
+    check("instr66: saves on pagehide", instrSrc66.includes("pagehide"), true);
   }
 
 

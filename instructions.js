@@ -1,4 +1,4 @@
-// Bulk Finder — instructions viewer (v3.28).
+// Bulk Finder — instructions viewer (v3.66).
 // Tap "Instructions" on a My sets row and the set's booklets open as
 // one long scroll: every page rendered by pdf.js, booklets back to
 // back, so scrolling flows from one booklet into the next. The scroll
@@ -27,6 +27,7 @@ var instrHistoryPushed = false;
 var generation = 0;
 var saveTimer = null;
 var statusTimer = null;
+var suppressSave = false; // v3.66: opening resets scroll to 0; that reset must not overwrite the saved spot
 
 function $(id) { return document.getElementById(id); }
 
@@ -54,7 +55,7 @@ function setStatus(text) {
 }
 
 function savePosition() {
-  if (!currentSet) return;
+  if (!currentSet || suppressSave) return;
   var c = $('instrPages');
   if (!c) return;
   try { localStorage.setItem(instrPosKey(currentSet), String(c.scrollTop)); } catch (e) {}
@@ -195,6 +196,13 @@ function showFallback(message) {
 }
 
 function open(setNum, setName) {
+  // v3.66: capture the saved spot BEFORE resetting scroll — the reset
+  // fires a scroll event whose debounced save used to overwrite the
+  // saved position with 0 before the async restore read it, so
+  // reopening always landed back at the beginning.
+  var savedPos = 0;
+  try { savedPos = parseInt(localStorage.getItem(instrPosKey(setNum)) || '0', 10) || 0; } catch (e) {}
+  suppressSave = true;
   currentSet = setNum;
   currentName = setName || setNum;
   generation++;
@@ -228,6 +236,7 @@ function open(setNum, setName) {
     var data = results[1];
     var list = data && data.ok && data.instructions ? data.instructions : [];
     if (!list.length) {
+      suppressSave = false;
       showFallback('No instruction PDFs found for this set — LEGO still lists them on its own page:');
       return;
     }
@@ -249,23 +258,24 @@ function open(setNum, setName) {
       if (!instrOpen || currentSet !== setNum) return;
       booklets = loaded.filter(function (b) { return b; });
       if (!booklets.length) {
+        suppressSave = false;
         showFallback('The instruction PDFs wouldn’t load — LEGO still lists them on its own page:');
         return;
       }
       buildSlots();
       // Back where you left off: the placeholders hold the same heights
       // as the rendered pages, so the saved scroll position lands right.
-      var saved = 0;
-      try { saved = parseInt(localStorage.getItem(instrPosKey(setNum)) || '0', 10) || 0; } catch (e) {}
       requestAnimationFrame(function () {
         var c = $('instrPages');
-        if (c && saved > 0) c.scrollTop = saved;
+        if (c && savedPos > 0) c.scrollTop = savedPos;
+        suppressSave = false;
         updateStatus();
       });
       updateStatus();
     });
   }).catch(function () {
     if (!instrOpen || currentSet !== setNum) return;
+    suppressSave = false;
     showFallback('The instructions wouldn’t load here — LEGO still lists them on its own page:');
   });
 }
@@ -296,6 +306,11 @@ function close(fromPop) {
   booklets = [];
   currentSet = null;
 }
+
+window.addEventListener('pagehide', function () { if (instrOpen) savePosition(); });
+document.addEventListener('visibilitychange', function () {
+  if (document.hidden && instrOpen) savePosition();
+});
 
 window.addEventListener('popstate', function () {
   if (!instrOpen) return;
