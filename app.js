@@ -80,14 +80,68 @@ var TRANS_FAMILY = {
   'Trans-Red': 'Red',
   'Trans-Green': 'Lime Green'
 };
-// Pictured colour (id segment, LEGO colour names) -> display family.
+// Pictured colour (id segment, LEGO colour names) -> display colour.
+// v3.67 audit: this map had only 6 entries while the import transform
+// maps ~60 — an any-colour lot pictured Bright_Red formed a bogus
+// "Bright Red" family the Red filter never matched. Same table as
+// LEGO_TO_DISPLAY in transform.ts; keep them in agreement.
 var PICTURED_FAMILY = {
-  'Black': 'Black',
-  'Dark_Stone_Grey': 'Dark Grey',
-  'Medium_Stone_Grey': 'Light Grey',
-  'Bright_Yellow': 'Yellow',
-  'Bright_Orange': 'Orange',
-  'Brick_Yellow': 'Tan'
+"Black": "Black",
+  "White": "White",
+  "Dark_Stone_Grey": "Dark Grey",
+  "Medium_Stone_Grey": "Light Grey",
+  "Dark_Grey": "Dark Grey",
+  "Light_Grey": "Light Grey",
+  "Very_Light_Bluish_Grey": "Very Light Grey",
+  "Bright_Red": "Red",
+  "Bright_Blue": "Blue",
+  "Bright_Yellow": "Yellow",
+  "Bright_Orange": "Orange",
+  "Bright_Light_Orange": "Bright Light Orange",
+  "Brick_Yellow": "Tan",
+  "Reddish_Brown": "Brown",
+  "Dark_Brown": "Dark Brown",
+  "Green": "Green",
+  "Dark_Green": "Dark Green",
+  "Bright_Green": "Bright Green",
+  "Bright_Yellowish_Green": "Lime Green",
+  "Yellowish_Green": "Yellowish Green",
+  "Olive_Green": "Olive Green",
+  "Sand_Green": "Sand Green",
+  "Sand_Blue": "Sand Blue",
+  "Medium_Azure": "Medium Azure",
+  "Dark_Azure": "Dark Azure",
+  "Bright_Light_Blue": "Bright Light Blue",
+  "Medium_Blue": "Medium Blue",
+  "Dark_Blue": "Dark Blue",
+  "Bright_Violet": "Violet",
+  "Dark_Purple": "Dark Purple",
+  "Medium_Lavender": "Medium Lavender",
+  "Magenta": "Magenta",
+  "Bright_Pink": "Pink",
+  "Light_Pink": "Light Pink",
+  "Warm_Gold": "Pearl Gold",
+  "Chrome_Silver": "Chrome Silver",
+  "Flat_Silver": "Flat Silver",
+  "Metallic_Silver": "Metallic Silver",
+  "Pearl_Light_Grey": "Pearl Light Grey",
+  "Glow_In_Dark_White": "Glow In Dark White",
+  "Transparent": "Clear",
+  "Transparent_Red": "Trans-Red",
+  "Transparent_Bright_Orange": "Trans-Orange",
+  "Transparent_Yellow": "Trans-Yellow",
+  "Transparent_Green": "Trans-Green",
+  "Transparent_Blue": "Trans-Blue",
+  "Transparent_Dark_Blue": "Trans-Dark Blue",
+  "Transparent_Light_Blue": "Trans-Light Blue",
+  "Transparent_Bright_Green": "Trans-Bright Green",
+  "Transparent_Fluorescent_Green": "Trans-Green",
+  "Transparent_Pink": "Trans-Pink",
+  "Transparent_Medium_Red_Violet": "Trans-Purple",
+  "Transparent_Black": "Trans-Black",
+  "Transparent_Brown": "Trans-Brown",
+  "Transparent_Fluorescent_Red_Orange": "Trans-Neon Orange",
+  "Transparent_Neon_Yellow": "Trans-Neon Yellow",
 };
 
 function picturedColour(item) {
@@ -107,8 +161,8 @@ function effectiveColour(item) {
 
 // The colour family a lot belongs to, for filtering and counting.
 function familyOf(item) {
-  if (!item.any) return TRANS_FAMILY[item.colour] || item.colour;
-  return picturedColour(item);
+  var c = item.any ? picturedColour(item) : item.colour;
+  return TRANS_FAMILY[c] || c;
 }
 
 /* The colour printed on the card: the lot's colour family — for lots that
@@ -2877,12 +2931,18 @@ function rebuildColourSelect() {
   // Remaining pieces per family (trans variants folded into base colours;
   // lots that used to be "any colour" count under their pictured colour).
   var famLeft = {};
+  var famExists = {};
   // The dropdown counts what the cards show: in a multi-set view the
   // merged pieces, so a colour's number matches its one card.
   viewList().forEach(function (it) {
+    // v3.67 audit: counts follow the status filter — counting only
+    // remaining made every colour vanish (and the filter reset) in
+    // the Done view, where remaining is 0 by definition.
     var rem = remOf(it);
+    var n = statusFilter === 'done' ? it.qty - rem : statusFilter === 'all' ? it.qty : rem;
     var fam = familyOf(it);
-    famLeft[fam] = (famLeft[fam] || 0) + rem;
+    famLeft[fam] = (famLeft[fam] || 0) + n;
+    if (it.qty > 0) famExists[fam] = true;
   });
   // A colour with nothing left to find gets no entry at all.
   var fams = Object.keys(famLeft).filter(function (f) { return famLeft[f] > 0; }).sort(function (a, b) {
@@ -2894,12 +2954,20 @@ function rebuildColourSelect() {
   optAll.value = 'all';
   sel.appendChild(optAll);
   fams.forEach(function (fam) {
-    var o = el('option', null, fam + ' · ' + famLeft[fam] + ' left');
+    var o = el('option', null, fam + ' · ' + famLeft[fam] + (statusFilter === 'done' ? ' done' : ' left'));
     o.value = fam;
     sel.appendChild(o);
   });
-  // Keep the previous selection if it still exists.
-  sel.value = (current === 'all' || (famLeft[current] || 0) > 0) ? current : 'all';
+  // Keep the previous selection while the colour exists in this
+  // view at all — a deliberate filter with 0 matching pieces right
+  // now (Done view, or all of that colour found) is not stale.
+  // Only a colour absent from the selected sets resets to All.
+  if (current !== 'all' && famExists[current] && fams.indexOf(current) < 0) {
+    var oKeep = el('option', null, current + ' · 0 ' + (statusFilter === 'done' ? 'done' : 'left'));
+    oKeep.value = current;
+    sel.appendChild(oKeep);
+  }
+  sel.value = (current === 'all' || famExists[current]) ? current : 'all';
   colourFilter = sel.value;
 }
 
@@ -3344,6 +3412,12 @@ function renderSetView() {
   // needless information there. The list is the merged view (v3.32):
   // one card per like piece when several sets are selected. Bottomed
   // pieces bypass every filter and always render in Find later.
+  // v3.67 audit: rebuild the filter dropdowns BEFORE partitioning —
+  // a stale colour selection resets to All here, and the cards must
+  // be filtered by the reset value, not the stale one (which left
+  // an empty list under an "All colours" dropdown).
+  rebuildColourSelect();
+  rebuildTypeSelect();
   var list = viewList();
   var main = [], semi = [], covered = [], bottom = [];
   list.forEach(function (it) {
@@ -3391,8 +3465,6 @@ function renderSetView() {
 
   var impBtn = $('importBtn');
   if (impBtn) impBtn.hidden = selectedKeys.indexOf('8961-1') < 0;
-  rebuildColourSelect();
-  rebuildTypeSelect();
   renderProgress();
   renderSets(); // sidebar progress numbers
 }
@@ -4056,7 +4128,7 @@ function renderBuildPanel() {
   rebuildBuildFilterSelects(lots);
   var shown = lots.filter(function (lot) {
     if (buildTypeFilter !== 'all' && itemCat(lot) !== buildTypeFilter) return false;
-    if (buildColourFilter !== 'all' && (lot.colour || 'Any colour') !== buildColourFilter) return false;
+    if (buildColourFilter !== 'all' && effectiveColour(lot) !== buildColourFilter) return false;
     return true;
   });
   if (!shown.length) {
@@ -4090,7 +4162,7 @@ function renderBuildPanel() {
     var colours = [];
     var byColour = {};
     byType[t].forEach(function (lot) {
-      var c = lot.colour || 'Any colour';
+      var c = effectiveColour(lot);
       if (!byColour[c]) { byColour[c] = []; colours.push(c); }
       byColour[c].push(lot);
     });
@@ -4123,7 +4195,7 @@ function rebuildBuildFilterSelects(lots) {
   var colourLeft = {};
   var typeLeft = {};
   lots.forEach(function (lot) {
-    var c = lot.colour || 'Any colour';
+    var c = effectiveColour(lot);
     var t = itemCat(lot);
     colourLeft[c] = (colourLeft[c] || 0) + remOf(lot);
     typeLeft[t] = (typeLeft[t] || 0) + remOf(lot);
@@ -4706,8 +4778,13 @@ function updateCardUI(item) {
   // One card per like piece in a multi-set view (v3.32), so one refresh
   // moves its grand total — no sibling cards to chase anymore.
   updateOneCard(item);
+  var colourBefore = colourFilter, typeBefore = typeFilter;
   rebuildColourSelect();
   rebuildTypeSelect();
+  // v3.67 audit: if the tap emptied the selected colour/type, the
+  // dropdowns reset to All — re-render so the list matches them
+  // instead of staying filtered by a value no longer selected.
+  if ((colourFilter !== colourBefore || typeFilter !== typeBefore) && !bulkViewId) renderSetView();
 }
 function updateOneCard(item) {
   // The card this tap belongs to: in a multi-set view a raw lot

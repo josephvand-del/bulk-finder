@@ -1524,20 +1524,26 @@ async function main() {
   const buildColourSel = () => sandbox.buildColourSelectEl;
   const buildTypeSel = () => sandbox.buildTypeSelectEl;
   const buildRowCount = () => [...sandbox.buildPanel.children].filter((c) => c.className.indexOf("build-row") === 0).length;
-  check("buildfilter: colour options", buildColourSel().children.map((o) => o.value), ["all", "Black", "Any colour", "Light Grey", "White", "Clear", "Blue", "Lime Green", "Orange", "Trans-Red", "Dark Grey", "Red", "Yellow", "Trans-Orange", "Trans-Blue", "Trans-Green", "Trans-Brown"]);
+  check("buildfilter: colour options", buildColourSel().children.map((o) => o.value), ["all", "Black", "Dark Grey", "Light Grey", "White", "Clear", "Blue", "Yellow", "Lime Green", "Orange", "Trans-Red", "Red", "Trans-Orange", "Trans-Blue", "Trans-Green", "Trans-Brown", "Tan"]);
   check("buildfilter: type options", buildTypeSel().children.map((o) => o.value), ["all", "Bricks", "Small pieces", "Plates", "Technic Axles", "Technic Bricks", "Miscellaneous", "Sloped Bricks", "Wheels and Tyres", "Technic Special", "Minifig / Accessories", "Technic Beams", "Bars, Ladders and Fences", "String, Bands and Reels", "Plates Special", "Technic Steering, Suspension and Engine", "Flags, Banners and Signs", "Windows and Doors", "Plates Round Curved and Dishes", "Bricks Curved", "Transportation - Land", "Bricks Round and Cones", "Stickers", "Hinges, Arms and Turntables"]);
   check("buildfilter: all rows at first", buildRowCount(), 138);
   buildColourSel().value = "Black";
   buildColourSel().listeners.change[0]();
-  check("buildfilter: Black shows its 15 lots", buildRowCount(), 15);
+  check("buildfilter: Black shows its 28 lots incl any-colour pictured Black (v3.67)", buildRowCount(), 28);
   check("buildfilter: colour selection sticks", sandbox.buildColourFilter, "Black");
   buildTypeSel().value = "Small pieces";
   buildTypeSel().listeners.change[0]();
-  check("buildfilter: Black + Small pieces has no lots", buildRowCount(), 0);
-  check("buildfilter: no-match note shows", [...sandbox.buildPanel.children].some((c) => c.className === "build-no-match"), true);
-  buildColourSel().value = "Any colour";
+  check("buildfilter: Black + Small pieces shows 3 lots (v3.67)", buildRowCount(), 3);
+  buildTypeSel().value = "Wheels and Tyres";
+  buildTypeSel().listeners.change[0]();
+  buildColourSel().value = "Tan";
   buildColourSel().listeners.change[0]();
-  check("buildfilter: Any colour + Small pieces shows 8 lots", buildRowCount(), 8);
+  check("buildfilter: no-match note shows", [...sandbox.buildPanel.children].some((c) => c.className === "build-no-match"), true);
+  buildTypeSel().value = "Small pieces";
+  buildTypeSel().listeners.change[0]();
+  buildColourSel().value = "Black";
+  buildColourSel().listeners.change[0]();
+  check("buildfilter: Black + Small pieces again shows 3 lots", buildRowCount(), 3);
   buildColourSel().value = "all";
   buildColourSel().listeners.change[0]();
   check("buildfilter: Small pieces alone shows 22 lots", buildRowCount(), 22);
@@ -2152,7 +2158,7 @@ async function main() {
   sandbox.setBottomed("3001|Black", true);
   // A filter that excludes the bottomed piece still shows it, in
   // Find later, and nothing else.
-  sandbox.statusFilter = "needed"; sandbox.colourFilter = "Red"; sandbox.typeFilter = "all";
+  sandbox.statusFilter = "done"; sandbox.colourFilter = "Dark Grey"; sandbox.typeFilter = "all";
   sandbox.setSelected(["10294-1"]);
   while (sandbox.viewPending.length || sandbox.bottomPending.length) sandbox.renderNextChunk();
   check("bottom: Find later banner renders", $("setView").children.filter((n) => n.className === "find-later-banner").map((n) => n.textContent), ["FIND LATER"]);
@@ -2161,7 +2167,7 @@ async function main() {
   check("bottom: the bottomed card is in Find later", flOnlyGrids[0].children.some((c) => (c.dataset.key || "").indexOf("3001-Black") >= 0), true);
   // Unfiltered: the main list holds the other pieces, Find later
   // holds the bottomed one, after the main list.
-  sandbox.colourFilter = "all";
+  sandbox.colourFilter = "all"; sandbox.statusFilter = "needed";
   sandbox.setSelected(["10294-1"]);
   while (sandbox.viewPending.length || sandbox.bottomPending.length) sandbox.renderNextChunk();
   const flGrids = $("setView").children.filter((n) => n.className === "card-grid");
@@ -4601,6 +4607,17 @@ async function main() {
     sandbox.LS.set("bf:bottom", []);
     sandbox.kindaBySet["8961-1"] = {}; sandbox.saveKinda("8961-1");
     sandbox.viewSort = "volAsc";
+    // Colour-filter audit (v3.67): pictured LEGO names map to the
+    // display family, so any-colour lots match their colour filter.
+    check("colour67: pictured Bright_Red is Red", sandbox.picturedColour({ id: "1-3001-Bright_Red" }), "Red");
+    check("colour67: pictured Transparent_Blue folds to Blue", sandbox.familyOf({ id: "1-3001-Transparent_Blue", colour: "", any: true }), "Blue");
+    check("colour67: pictured Medium_Stone_Grey is Light Grey", sandbox.familyOf({ id: "1-3001-Medium_Stone_Grey", colour: "", any: true }), "Light Grey");
+    check("colour67: pictured Brick_Yellow is Tan", sandbox.familyOf({ id: "1-3001-Brick_Yellow", colour: "", any: true }), "Tan");
+    check("colour67: exact Trans-Brown stays own family", sandbox.familyOf({ id: "1-3001-Transparent_Brown", colour: "Trans-Brown", any: false }), "Trans-Brown");
+    sandbox.colourFilter = "Red"; sandbox.statusFilter = "needed"; sandbox.typeFilter = "all";
+    check("colour67: Red filter matches any-colour pictured red",
+      sandbox.cardMatches({ id: "1-3001-Bright_Red", colour: "", any: true, qty: 2, setKey: "8961-1", cat: "Bricks" }), true);
+    sandbox.colourFilter = "all";
   }
 
   invokeHandler = null;
