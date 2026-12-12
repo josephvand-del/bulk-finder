@@ -1411,7 +1411,7 @@ async function main() {
   check("build: one row per lot", buildRows.length, 138);
   const zeroRow = buildRows.find((r) => [...r.children].some((c) => c.className === "build-row-need" && c.textContent === "Need 0"));
   check("build: the found lot shows Need 0", !!zeroRow, true);
-  const zeroSteps = [...zeroRow.children].filter((c) => c.className === "build-step-btn");
+  const zeroSteps = []; (function walk66(r){ (r.children||[]).forEach((c)=>{ if(c.className==="build-step-btn") zeroSteps.push(c); walk66(c); }); })(zeroRow);
   check("build: minus disabled at 0", zeroSteps[0].disabled, true);
   zeroSteps[1].listeners.click[0](); // +
   check("build: + raises the need", sandbox.remOf({ setKey: "8961-1", id: "300126-3001-Black", qty: 16 }), 1);
@@ -3448,7 +3448,7 @@ async function main() {
   // v3.50: the sidebar footer shows the app version under Change
   // password, reading the same constant the header carries.
   check("version49: footer shows the app version", $("appVersion").textContent, "v" + sandbox.APP_VERSION);
-  check("version65: app version is 3.65", sandbox.APP_VERSION, "3.65");
+  check("version66: app version is 3.66", sandbox.APP_VERSION, "3.66");
   // Escape closes it the same way as X: back() first, hidden on popstate.
   const escBacksBefore = hist37.filter((c) => c[0] === "back").length;
   sandbox.document.listeners.keydown[0]({ key: "Escape" });
@@ -4462,6 +4462,83 @@ async function main() {
     sandbox.user = prevUser65;
     sandbox.LS.set("bf:outbox", []);
     setRem65(4); clearKinda65();
+  }
+
+
+  // --- v3.66 — kinda in build list, Instructions toggle label,
+  // sidebar real/kinda dual percent.
+  {
+    const findAll66 = (root, cls, out) => {
+      out = out || [];
+      (root.children || []).forEach((c) => {
+        if ((c.className || "").split(" ").includes(cls)) out.push(c);
+        findAll66(c, cls, out);
+      });
+      return out;
+    };
+    sandbox.user = null;
+    sandbox.setKindaOn(true);
+    sandbox.setSelected(["8961-1"]);
+    const inv66 = sandbox.getInventory("8961-1");
+    const lot66 = { ...inv66.items.find((it) => it.id === "300126-3001-Black"), setKey: "8961-1" };
+    if (!sandbox.remainingBySet["8961-1"]) sandbox.remainingBySet["8961-1"] = sandbox.loadCounts("8961-1");
+    // Whole set found except this lot needing 4: found 426/430 = 99%.
+    inv66.items.forEach((it) => { sandbox.remainingBySet["8961-1"][it.id] = 0; });
+    sandbox.remainingBySet["8961-1"][lot66.id] = 4;
+    sandbox.saveCounts("8961-1", sandbox.remainingBySet["8961-1"]);
+    sandbox.kindaBySet["8961-1"] = {}; sandbox.saveKinda("8961-1");
+    check("pct66: no kinda single percent", sandbox.setPercent(sandbox.findSet("8961-1")), "99%");
+    sandbox.openBuildPanel("8961-1", "Crystal Sweeper");
+    check("build66: panel open button says Instructions", sandbox.buildToggleBtn.textContent, "Instructions");
+    sandbox.setBuildPanelOpen(false);
+    check("build66: panel closed button says Build list", sandbox.buildToggleBtn.textContent, "Build list");
+    sandbox.setBuildPanelOpen(true);
+    const row66 = () => [...sandbox.buildPanel.children].filter((c) => c.className.indexOf("build-row") === 0)
+      .find((r) => findAll66(r, "build-row-need").some((n) => n.textContent === "Need 4"));
+    let r66 = row66();
+    check("build66: kinda button above plus", findAll66(r66, "build-plus-stack")[0].children.map((c) => c.textContent), ["≈+", "+"]);
+    const kbtn66 = findAll66(r66, "build-kinda-btn")[0];
+    kbtn66.listeners.click[0]();
+    kbtn66.listeners.click[0]();
+    check("build66: taps record placeholders", sandbox.rawKindaOfLot(lot66), 2);
+    check("build66: need unchanged", sandbox.remOf(lot66), 4);
+    r66 = row66();
+    check("build66: badge fraction", findAll66(r66, "build-kinda-badge")[0].textContent, "2/4 kinda");
+    check("pct66: dual percent with kinda", sandbox.setPercent(sandbox.findSet("8961-1")), "99% / 99%");
+    // Long-press decrements.
+    const kbtn66b = findAll66(r66, "build-kinda-btn")[0];
+    kbtn66b.listeners.pointerdown[0]({ button: 0, clientX: 5, clientY: 5 });
+    await sleep(560);
+    check("build66: long-press decrements", sandbox.rawKindaOfLot(lot66), 1);
+    kbtn66b.listeners.click[0]();
+    check("build66: click after long-press swallowed", sandbox.rawKindaOfLot(lot66), 1);
+    // Fill to covered, ring + badge, tap badge accepts.
+    sandbox.changeKinda(lot66, +1, sandbox.renderBuildPanel);
+    sandbox.changeKinda(lot66, +1, sandbox.renderBuildPanel);
+    sandbox.changeKinda(lot66, +1, sandbox.renderBuildPanel);
+    r66 = row66();
+    check("build66: covered ring", r66.className.split(" ").includes("kinda-covered"), true);
+    const badge66 = findAll66(r66, "build-kinda-badge")[0];
+    check("build66: covered badge", badge66.textContent, "covered by kinda");
+    badge66.listeners.click[0]();
+    check("build66: accept asks first", sandbox.confirmModal.hidden, false);
+    sandbox.confirmYesEl.listeners.click[0]();
+    check("build66: accept converts to found", [sandbox.remOf(lot66), sandbox.rawKindaOfLot(lot66)], [0, 0]);
+    check("pct66: complete reads 100%", sandbox.setPercent(sandbox.findSet("8961-1")), "100%");
+    // Toggle off hides build kinda UI, data kept.
+    sandbox.remainingBySet["8961-1"][lot66.id] = 4;
+    sandbox.saveCounts("8961-1", sandbox.remainingBySet["8961-1"]);
+    sandbox.changeKinda(lot66, +1, sandbox.renderBuildPanel);
+    sandbox.setKindaOn(false);
+    sandbox.renderBuildPanel();
+    r66 = row66();
+    check("build66: toggle off hides kinda button", findAll66(r66, "build-kinda-btn").length, 0);
+    check("build66: toggle off hides badge", findAll66(r66, "build-kinda-badge").length, 0);
+    check("build66: toggle off keeps data", sandbox.rawKindaOfLot(lot66), 1);
+    check("pct66: toggle off single percent", sandbox.setPercent(sandbox.findSet("8961-1")), "99%");
+    sandbox.setKindaOn(true);
+    sandbox.kindaBySet["8961-1"] = {}; sandbox.saveKinda("8961-1");
+    sandbox.setBuildPanelOpen(false);
   }
 
 

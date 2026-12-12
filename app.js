@@ -1,4 +1,4 @@
-/* Bulk Finder v3.65 — multi-set LEGO bulk-hunt tracker.
+/* Bulk Finder v3.66 — multi-set LEGO bulk-hunt tracker.
  *
  * Single-page app, no framework. Static files on GitHub Pages.
  * Backend: Supabase (Postgres + Auth). The app is LOCAL-FIRST:
@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '3.65';
+var APP_VERSION = '3.66';
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -423,7 +423,7 @@ function setRawKinda(lot, nextRaw, queueCloud) {
 // Merged-card choice: a tap fills the first lot (in card order) that
 // still has uncovered remaining; a long-press takes from the last
 // lot holding placeholders, mirroring fill order in reverse.
-function changeKinda(item, delta) {
+function changeKinda(item, delta, after) {
   if (!kindaOn || !delta) return false;
   var lots = kindaLotsFor(item);
   var i, lot;
@@ -432,7 +432,7 @@ function changeKinda(item, delta) {
       lot = lots[i];
       if (effectiveKindaOfLot(lot) < remOf(lot)) {
         setRawKinda(lot, Math.min(rawKindaOfLot(lot), remOf(lot)) + 1);
-        updateOneCard(item);
+        if (after) after(); else updateOneCard(item);
         return true;
       }
     }
@@ -443,13 +443,13 @@ function changeKinda(item, delta) {
     var eff = effectiveKindaOfLot(lot);
     if (eff > 0) {
       setRawKinda(lot, eff - 1);
-      updateOneCard(item);
+      if (after) after(); else updateOneCard(item);
       return true;
     }
   }
   return false;
 }
-function acceptKinda(item) {
+function acceptKinda(item, after) {
   var st = kindaStateFor(item);
   if (!st.covered) return false;
   var conversions = st.lots.map(function (lot) {
@@ -460,10 +460,10 @@ function acceptKinda(item) {
   st.lots.forEach(function (lot) { if (rawKindaOfLot(lot) > 0) setRawKinda(lot, 0); });
   conversions.forEach(function (c) { changeRemaining(c.lot, -c.n, { silent: true }); });
   if (remOf(viewItemForCard(item)) === 0) playMinikitSound(); else playStudSound();
-  updateOneCard(item);
+  if (after) after(); else updateOneCard(item);
   return true;
 }
-function confirmAcceptKinda(item) {
+function confirmAcceptKinda(item, after) {
   var st = kindaStateFor(item);
   if (!st.covered) return;
   showConfirm({
@@ -471,7 +471,7 @@ function confirmAcceptKinda(item) {
     message: 'Count ' + st.kinda + ' semi-correct piece' + (st.kinda === 1 ? '' : 's') + ' as found and stop hunting this part?',
     confirmLabel: 'Accept placeholders',
     danger: false,
-    onConfirm: function () { acceptKinda(item); }
+    onConfirm: function () { acceptKinda(item, after); }
   });
 }
 // Long-press = decrement, tap = increment. Movement cancels (scroll
@@ -514,6 +514,8 @@ function setKindaOn(on) {
     btn.classList.toggle('kinda-toggle-on', kindaOn);
   }
   // Data is never touched here — off only hides the UI.
+  if (buildPanel && !buildPanel.hidden) renderBuildPanel();
+  renderSets();
   if (bulkViewId) renderBulkViewPreservingScroll();
   else if (selectedKeys.length) renderSetView();
   return kindaOn;
@@ -3934,6 +3936,9 @@ function setBuildPanelOpen(open) {
   var viewer = $('instrViewer');
   if (!viewer || !buildPanel) return;
   buildPanel.hidden = !open;
+  // v3.66: the top button names where it takes you — panel open, it
+  // reads Instructions (tap back to the pages); closed, Build list.
+  if (buildToggleBtn) buildToggleBtn.textContent = open ? 'Instructions' : 'Build list';
   if (viewer.classList) viewer.classList.toggle('build-open', open);
 }
 function toggleBuildPanel() {
@@ -4060,6 +4065,8 @@ function buildRow(lot) {
   var row = el('div', 'build-row');
   var rem = remOf(lot);
   if (rem === 0) row.className += ' need-none';
+  var kst = kindaOn ? kindaStateFor(lot) : null;
+  if (kst && kst.covered) row.className += ' kinda-covered';
   if (lot.img) {
     var img = document.createElement('img');
     img.src = lot.img; img.alt = '';
@@ -4069,6 +4076,13 @@ function buildRow(lot) {
   var text = el('div', 'build-row-text');
   text.appendChild(el('div', 'build-row-name', lot.name || ('Part ' + partNumOf(lot))));
   text.appendChild(el('div', 'build-row-meta', (lot.colour || '') + ' · Part ' + partNumOf(lot) + ' · ×' + lot.qty + ' in set'));
+  if (kst && kst.badge) {
+    var badge = el('button', 'kinda-badge bulk-kinda-badge build-kinda-badge' + (kst.covered ? ' kinda-badge-covered' : ''), kst.badge);
+    badge.type = 'button';
+    badge.disabled = !kst.covered;
+    if (kst.covered) badge.addEventListener('click', function () { confirmAcceptKinda(lot, renderBuildPanel); });
+    text.appendChild(badge);
+  }
   row.appendChild(text);
   row.appendChild(el('div', 'build-row-need', 'Need ' + rem));
   var minus = el('button', 'build-step-btn', '−');
@@ -4082,7 +4096,23 @@ function buildRow(lot) {
   plus.disabled = rem === lot.qty;
   plus.addEventListener('click', function () { buildStep(lot, +1); });
   row.appendChild(minus);
-  row.appendChild(plus);
+  if (kindaOn) {
+    // v3.66: kinda in the build list, same as set cards — amber ≈+
+    // above +, tap adds a placeholder, long-press removes one.
+    var stack = el('div', 'build-plus-stack');
+    var kbtn = el('button', 'build-kinda-btn', '≈+');
+    kbtn.type = 'button';
+    kbtn.setAttribute('aria-label', 'Add a semi-correct placeholder (hold to remove)');
+    kbtn.disabled = rem === 0 || (kst && kst.covered);
+    attachKindaPress(kbtn,
+      function () { changeKinda(lot, +1, renderBuildPanel); },
+      function () { changeKinda(lot, -1, renderBuildPanel); });
+    stack.appendChild(kbtn);
+    stack.appendChild(plus);
+    row.appendChild(stack);
+  } else {
+    row.appendChild(plus);
+  }
   return row;
 }
 function buildStep(lot, delta) {
@@ -4653,15 +4683,22 @@ function setPercent(setMeta) {
   var counts = LS.get(countsKey(setMeta.set_num), null);
   var inv = getInventory(setMeta.set_num);
   if (!inv || !setMeta.total_parts) return '0%';
-  var found = 0;
+  var found = 0, kinda = 0;
+  var kmap = kindaOn ? loadKinda(setMeta.set_num) : {};
   inv.items.forEach(function (it) {
     var rem = (counts && typeof counts[it.id] === 'number') ? counts[it.id] : it.qty;
     found += (it.qty - rem);
+    kinda += Math.min(kmap[it.id] || 0, rem);
   });
   // Floored, not rounded (v3.29): 100% means truly complete — one
   // piece back on the need list must drop the number to 99%. Rounded,
   // 429 of 430 still read 100% and the sidebar never moved.
-  return Math.floor((found / setMeta.total_parts) * 100) + '%';
+  var real = Math.floor((found / setMeta.total_parts) * 100);
+  // v3.66: with placeholders in play, show real / with-kinda, e.g.
+  // "75% / 95%". No kinda (or toggle off) keeps the single number.
+  if (!kinda) return real + '%';
+  var withKinda = Math.min(100, Math.floor(((found + kinda) / setMeta.total_parts) * 100));
+  return real + '% / ' + withKinda + '%';
 }
 
 /* ---------- Delete a set (v3.28) ----------
