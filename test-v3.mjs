@@ -3454,7 +3454,7 @@ async function main() {
   // v3.50: the sidebar footer shows the app version under Change
   // password, reading the same constant the header carries.
   check("version49: footer shows the app version", $("appVersion").textContent, "v" + sandbox.APP_VERSION);
-  check("version69: app version is 3.69", sandbox.APP_VERSION, "3.69");
+  check("version70: app version is 3.70", sandbox.APP_VERSION, "3.70");
   // Escape closes it the same way as X: back() first, hidden on popstate.
   const escBacksBefore = hist37.filter((c) => c[0] === "back").length;
   sandbox.document.listeners.keydown[0]({ key: "Escape" });
@@ -4320,9 +4320,11 @@ async function main() {
     check("kinda65: real find auto-replaces placeholder", [sandbox.remOf(lot65), sandbox.kindaStateFor(lot65).kinda], [3, 3]);
     sandbox.changeRemaining(lot65, +1);
     check("kinda65: undo restores placeholder", [sandbox.remOf(lot65), sandbox.kindaStateFor(lot65).kinda], [4, 4]);
-    // Accept: badge tap -> confirm -> converts to found, kinda clears.
+    // Accept (v3.70): no covered bubble; \u2248+ tap on covered card
+    // -> confirm -> converts to found, kinda clears.
     card65 = sandbox.buildCard(lot65);
-    findAll65(card65, "kinda-badge")[0].listeners.click[0]();
+    check("kinda65: covered card has no bubble", findAll65(card65, "kinda-badge").length, 0);
+    findAll65(card65, "kinda-btn")[0].listeners.click[0]();
     check("kinda65: accept asks first", sandbox.confirmModal.hidden, false);
     sandbox.confirmYesEl.listeners.click[0]();
     check("kinda65: accept converts to found", sandbox.remOf(lot65), 0);
@@ -4696,6 +4698,59 @@ async function main() {
     check("plate69: build list Plates+Dark Grey shows 3036 Need 1",
       rows69.some((t) => t.indexOf("Part 3036") >= 0 && t.indexOf("Need 1") >= 0), true);
     sandbox.buildTypeFilter = "all"; sandbox.buildColourFilter = "all";
+  }
+
+  // --- v3.70 — sidebar pieces-left format; covered cards outline
+  // only (no bubble), semi fraction stays, accept via \u2248+ tap.
+  {
+    const findAll70 = (root, cls, out) => {
+      out = out || [];
+      (root.children || []).forEach((c) => {
+        if ((c.className || "").split(" ").includes(cls)) out.push(c);
+        findAll70(c, cls, out);
+      });
+      return out;
+    };
+    sandbox.setKindaOn(true);
+    sandbox.setSelected(["8961-1"]);
+    // Sidebar: found/total + left, lots line unchanged in shape.
+    const t70 = sandbox.totals();
+    sandbox.renderProgress();
+    check("side70: pieces left format", $("progressFound").textContent,
+      t70.found + "/" + t70.total + "   " + (t70.total - t70.found) + " left");
+    check("side70: lots line kept", $("progressLots").textContent,
+      t70.done + " of " + t70.lots + " lots done");
+    const inv70 = sandbox.getInventory("8961-1");
+    const lot70 = { ...inv70.items.find((it) => it.id === "300126-3001-Black"), setKey: "8961-1" };
+    if (!sandbox.remainingBySet["8961-1"]) sandbox.remainingBySet["8961-1"] = sandbox.loadCounts("8961-1");
+    sandbox.remainingBySet["8961-1"][lot70.id] = 2;
+    sandbox.saveCounts("8961-1", sandbox.remainingBySet["8961-1"]);
+    sandbox.kindaBySet["8961-1"] = {}; sandbox.saveKinda("8961-1");
+    sandbox.changeKinda(lot70, +1);
+    let card70 = sandbox.buildCard(lot70);
+    check("card70: semi fraction bubble stays",
+      findAll70(card70, "kinda-badge").map((b) => b.textContent), ["1/2 kinda"]);
+    check("card70: semi has no outline", card70.className.split(" ").includes("kinda-covered"), false);
+    sandbox.changeKinda(lot70, +1);
+    card70 = sandbox.buildCard(lot70);
+    check("card70: covered outline kept", card70.className.split(" ").includes("kinda-covered"), true);
+    check("card70: covered bubble gone", findAll70(card70, "kinda-badge").length, 0);
+    check("card70: covered hint names accept tap",
+      sandbox.SECTION_BANNERS.covered[1].indexOf("Tap \u2248+") >= 0, true);
+    // Accept via \u2248+ tap on the covered card.
+    findAll70(card70, "kinda-btn")[0].listeners.click[0]();
+    check("card70: accept asks first", sandbox.confirmModal.hidden, false);
+    sandbox.confirmYesEl.listeners.click[0]();
+    check("card70: accept converts to found", sandbox.remOf(lot70), 0);
+    check("card70: accept clears kinda", sandbox.rawKindaOfLot(lot70), 0);
+    // Build list keeps its covered badge (row has no section heading).
+    sandbox.remainingBySet["8961-1"][lot70.id] = 2;
+    sandbox.saveCounts("8961-1", sandbox.remainingBySet["8961-1"]);
+    sandbox.changeKinda(lot70, +1); sandbox.changeKinda(lot70, +1);
+    const row70 = sandbox.buildRow(lot70);
+    check("card70: build list covered badge kept",
+      findAll70(row70, "build-kinda-badge").map((b) => b.textContent), ["covered by kinda"]);
+    sandbox.kindaBySet["8961-1"] = {}; sandbox.saveKinda("8961-1");
   }
 
   invokeHandler = null;

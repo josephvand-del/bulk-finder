@@ -1,4 +1,4 @@
-/* Bulk Finder v3.69 — multi-set LEGO bulk-hunt tracker.
+/* Bulk Finder v3.70 — multi-set LEGO bulk-hunt tracker.
  *
  * Single-page app, no framework. Static files on GitHub Pages.
  * Backend: Supabase (Postgres + Auth). The app is LOCAL-FIRST:
@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '3.69';
+var APP_VERSION = '3.70';
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -3019,7 +3019,7 @@ function rebuildTypeSelect() {
 
 function renderProgress() {
   var t = totals();
-  $('progressFound').textContent = t.found + ' of ' + t.total + ' found';
+  $('progressFound').textContent = t.found + '/' + t.total + '   ' + (t.total - t.found) + ' left';
   $('progressLots').textContent = t.done + ' of ' + t.lots + ' lots done';
   $('progressFill').style.width = (t.total ? Math.round(100 * t.found / t.total) : 0) + '%';
 }
@@ -3489,7 +3489,7 @@ function renderSetView() {
 var SECTION_ORDER = ['main', 'semi', 'covered', 'bottom'];
 var SECTION_BANNERS = {
   semi: ['SEMI-COVERED BY KINDA', 'Pieces with a semi-correct placeholder for some of what is left — still hunting the rest.'],
-  covered: ['COVERED BY KINDA', 'Every piece left has a semi-correct placeholder. Tap the badge on a card to accept them as found.'],
+  covered: ['COVERED BY KINDA', 'Every piece left has a semi-correct placeholder. Tap \u2248+ on a card to accept them as found (hold \u2248+ to remove one).'],
   bottom: ['FIND LATER', 'Pieces you set aside — they stay here no matter what the filters say. Hold one again to bring it back.']
 };
 function sectionGrid(key) {
@@ -4416,12 +4416,13 @@ function buildCard(item) {
   if (kindaOn) {
     var kst = kindaStateFor(item);
     if (kst.covered) card.classList.add('kinda-covered');
-    if (kst.kinda > 0) {
-      var badge = el('button', 'kinda-badge' + (kst.covered ? ' kinda-badge-covered' : ''), kst.badge);
+    // v3.70: covered cards show the orange outline only — no bubble
+    // (the section heading says it). Semi-covered keeps its fraction.
+    if (kst.kinda > 0 && !kst.covered) {
+      var badge = el('button', 'kinda-badge', kst.badge);
       badge.type = 'button';
-      badge.disabled = !kst.covered;
-      badge.setAttribute('aria-label', kst.covered ? 'Covered by kinda — tap to accept placeholders' : kst.badge);
-      badge.addEventListener('click', function () { confirmAcceptKinda(item); });
+      badge.disabled = true;
+      badge.setAttribute('aria-label', kst.badge);
       card.appendChild(badge);
     }
   }
@@ -4527,12 +4528,21 @@ function buildCard(item) {
     var stack = el('div', 'counter-plus-stack');
     var kindaBtn = el('button', 'kinda-btn', '≈+');
     kindaBtn.type = 'button';
-    kindaBtn.setAttribute('aria-label', 'Found a semi-correct placeholder piece (hold to remove one)');
-    kindaBtn.title = 'Kinda: semi-correct piece found — hold to remove one';
     var kst2 = kindaStateFor(item);
+    kindaBtn.setAttribute('aria-label', kst2.covered
+      ? 'Covered by kinda — tap to accept placeholders (hold to remove one)'
+      : 'Found a semi-correct placeholder piece (hold to remove one)');
+    kindaBtn.title = kst2.covered
+      ? 'Covered by kinda — tap to accept placeholders, hold to remove one'
+      : 'Kinda: semi-correct piece found — hold to remove one';
     kindaBtn.disabled = kst2.left === 0;
     attachKindaPress(kindaBtn,
-      function () { changeKinda(item, +1); },
+      function () {
+        // v3.70: no covered bubble to tap, so tapping \u2248+ on a
+        // fully covered card is the accept action.
+        if (kindaStateFor(item).covered) confirmAcceptKinda(item);
+        else changeKinda(item, +1);
+      },
       function () { changeKinda(item, -1); });
     stack.appendChild(kindaBtn);
     stack.appendChild(plus);
@@ -4847,18 +4857,27 @@ function updateOneCard(item) {
     card.classList.toggle('kinda-covered', kst.covered);
     var kindaBtn = card.querySelector('.kinda-btn');
     if (kindaBtn) kindaBtn.disabled = kst.left === 0;
+    if (kindaBtn) {
+      kindaBtn.setAttribute('aria-label', kst.covered
+        ? 'Covered by kinda — tap to accept placeholders (hold to remove one)'
+        : 'Found a semi-correct placeholder piece (hold to remove one)');
+      kindaBtn.title = kst.covered
+        ? 'Covered by kinda — tap to accept placeholders, hold to remove one'
+        : 'Kinda: semi-correct piece found — hold to remove one';
+    }
     var badge = card.querySelector('.kinda-badge');
-    if (kst.kinda > 0) {
+    // v3.70: fraction bubble only while semi-covered; covered is
+    // outline-only, so the bubble comes off when coverage completes.
+    if (kst.kinda > 0 && !kst.covered) {
       if (!badge) {
         badge = el('button', 'kinda-badge', kst.badge);
         badge.type = 'button';
-        badge.addEventListener('click', function () { confirmAcceptKinda(view); });
         card.appendChild(badge);
       }
       badge.textContent = kst.badge;
-      badge.disabled = !kst.covered;
-      badge.classList.toggle('kinda-badge-covered', kst.covered);
-      badge.setAttribute('aria-label', kst.covered ? 'Covered by kinda — tap to accept placeholders' : kst.badge);
+      badge.disabled = true;
+      badge.classList.remove('kinda-badge-covered');
+      badge.setAttribute('aria-label', kst.badge);
     } else if (badge && badge.parentNode) {
       badge.parentNode.removeChild(badge);
     } else if (badge && badge.remove) badge.remove();
