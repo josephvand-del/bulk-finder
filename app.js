@@ -1,4 +1,4 @@
-/* Bulk Finder v3.70 — multi-set LEGO bulk-hunt tracker.
+/* Bulk Finder v3.71 — multi-set LEGO bulk-hunt tracker.
  *
  * Single-page app, no framework. Static files on GitHub Pages.
  * Backend: Supabase (Postgres + Auth). The app is LOCAL-FIRST:
@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '3.70';
+var APP_VERSION = '3.71';
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -1392,7 +1392,7 @@ async function pullRemoteCounts(meta) {
         var ck = cardKeyFor(view);
         if (seenCards[ck]) return;
         seenCards[ck] = true;
-        if (!viewRenderedKeys[ck] && !pendingKeys[ck] && cardMatches(view) && !isBottomed(partKeyOf(view))) {
+        if (!viewRenderedKeys[ck] && !pendingKeys[ck] && cardVisibleInView(view)) {
           needsFullRender = true;
           return;
         }
@@ -1400,7 +1400,7 @@ async function pullRemoteCounts(meta) {
         // A card an earlier change hid (display:none) that matches the
         // filters again comes back.
         var card = document.querySelector('.card[data-key="' + CSS.escape(ck) + '"]');
-        if (card && card.style.display === 'none' && cardMatches(view)) card.style.display = '';
+        if (card && card.style.display === 'none' && cardVisibleInView(view)) card.style.display = '';
       });
       if (needsFullRender) {
         renderSetView();
@@ -2927,13 +2927,30 @@ function totals() {
   return { found: found, total: items.reduce(function (a, it) { return a + it.qty; }, 0), done: done, lots: items.length };
 }
 
-function cardMatches(item) {
+function statusMatches(item) {
   var rem = remOf(item);
   if (statusFilter === 'needed' && rem === 0) return false;
   if (statusFilter === 'done' && rem !== 0) return false;
+  return true;
+}
+
+function cardMatches(item) {
+  if (!statusMatches(item)) return false;
   if (colourFilter !== 'all' && familyOf(item) !== colourFilter) return false;
   if (typeFilter !== 'all' && displayCat(item) !== typeFilter) return false;
   return true;
+}
+
+// v3.71 audit: Find later bypassed EVERY filter, so a done piece
+// parked there (green outline) still showed under "Still needed".
+// A bottomed piece now obeys the status filter like any other card
+// — Still needed hides done, Done hides still-needed, All shows
+// both — while colour/type stay bypassed: set-aside pieces remain
+// findable whatever colour/type filter is on. This is the one
+// visibility predicate for partitioning, taps, and remote updates.
+function cardVisibleInView(item) {
+  if (isBottomed(partKeyOf(item))) return statusMatches(item);
+  return cardMatches(item);
 }
 
 function rebuildColourSelect() {
@@ -3077,8 +3094,10 @@ var viewObserver = null; // IntersectionObserver auto-loading next batches
  * key, like the price sorts.
  * Find later: holding a card asks "Bottom?" and parks the piece in
  * a Find later section at the bottom of the list. Bottomed pieces
- * bypass every filter (status, colour, type) and always show there,
- * ordered among themselves by the active sort. State is the part key
+ * bypass the colour/type filters but obey the status filter
+ * (v3.71: a done Find-later piece no longer shows under Still
+ * needed), ordered among themselves by the active sort. State is
+ * the part key
  * (partNum|colour), so a piece stays bottomed across sets and
  * sessions; it lives in localStorage only, never in the cloud. */
 var VIEW_SORTS = ['volAsc', 'volDesc', 'needDesc', 'needAsc', 'groupAsc', 'priceAsc', 'priceDesc'];
@@ -3423,7 +3442,8 @@ function renderSetView() {
   // carry no set tag in a combined view; the set a part came from is
   // needless information there. The list is the merged view (v3.32):
   // one card per like piece when several sets are selected. Bottomed
-  // pieces bypass every filter and always render in Find later.
+  // pieces render in Find later, bypassing colour/type filters but
+  // obeying the status filter (v3.71).
   // v3.67 audit: rebuild the filter dropdowns BEFORE partitioning —
   // a stale colour selection resets to All here, and the cards must
   // be filtered by the reset value, not the stale one (which left
@@ -3433,7 +3453,7 @@ function renderSetView() {
   var list = viewList();
   var main = [], semi = [], covered = [], bottom = [];
   list.forEach(function (it) {
-    if (isBottomed(partKeyOf(it))) bottom.push(it);
+    if (isBottomed(partKeyOf(it))) { if (statusMatches(it)) bottom.push(it); }
     else if (cardMatches(it)) {
       // v3.67: kinda cards sink below the main list into their own
       // sections — semi-covered first, fully covered at the bottom
@@ -3490,7 +3510,7 @@ var SECTION_ORDER = ['main', 'semi', 'covered', 'bottom'];
 var SECTION_BANNERS = {
   semi: ['SEMI-COVERED BY KINDA', 'Pieces with a semi-correct placeholder for some of what is left — still hunting the rest.'],
   covered: ['COVERED BY KINDA', 'Every piece left has a semi-correct placeholder. Tap \u2248+ on a card to accept them as found (hold \u2248+ to remove one).'],
-  bottom: ['FIND LATER', 'Pieces you set aside — they stay here no matter what the filters say. Hold one again to bring it back.']
+  bottom: ['FIND LATER', 'Pieces you set aside — they stay here whatever colour or type filter is on. Hold one again to bring it back.']
 };
 function sectionGrid(key) {
   if (key === 'main') return viewMainGrid;
@@ -4831,7 +4851,11 @@ function updateOneCard(item) {
       for (var i = q.length - 1; i >= 0; i--) {
         if (cardKeyFor(q[i]) === cardKeyFor(view)) {
           var moved = q.splice(i, 1)[0];
-          if (sec !== targetSec) {
+          // v3.71: a tap that moves an unrendered card out of the
+          // status filter drops it from its queue entirely — it
+          // must not render later under Still needed/Done.
+          if (!cardVisibleInView(view)) { /* dropped */ }
+          else if (sec !== targetSec) {
             var tq = pendingFor(targetSec);
             tq.push(moved);
             var sorted = sortViewList(tq);
@@ -4883,7 +4907,10 @@ function updateOneCard(item) {
     } else if (badge && badge.remove) badge.remove();
   }
   // If the tap moved the card out of the active filter, hide it.
-  if (!cardMatches(view)) card.style.display = 'none';
+  // Bottomed cards obey status only (v3.71), so a colour/type
+  // filter never hides a Find-later card on a tap.
+  if (!cardVisibleInView(view)) card.style.display = 'none';
+  else if (card.style.display === 'none') card.style.display = '';
   // v3.67: a kinda tap can move the card between sections — put it
   // in its new section's grid at its sorted spot among rendered
   // cards, instead of leaving it stranded in the old section.

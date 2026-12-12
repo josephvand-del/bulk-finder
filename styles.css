@@ -657,6 +657,8 @@ input, select {
 .build-colour { font-size: 13px; font-weight: 700; color: #555; margin: 8px 0 4px; }
 .build-row { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid #eee; }
 .build-row.need-none { opacity: 0.55; }
+/* v3.71: done is green everywhere — build rows match done cards. */
+.build-row.need-none .build-row-need { color: #1b5e20; }
 .build-row img { width: 44px; height: 44px; object-fit: contain; flex-shrink: 0; border-radius: 4px; background: #f5f5f5; }
 .build-row-text { flex: 1; min-width: 0; }
 .build-row-name { font-size: 14px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

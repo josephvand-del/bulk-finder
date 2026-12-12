@@ -2144,8 +2144,9 @@ async function main() {
     sandbox.sortViewList(mixLots).map((l) => l.id), mixSorted.map((l) => l.id).reverse());
   sandbox.viewSort = "volAsc";
 
-  // v3.43 — Find later: bottomed pieces bypass every filter and
-  // always render in the Find later section at the bottom.
+  // v3.43 — Find later: bottomed pieces bypass colour/type filters
+  // and render in the Find later section at the bottom. (v3.71:
+  // they obey the status filter — see the v3.71 block.)
   const prevStatus43 = sandbox.statusFilter, prevColour43 = sandbox.colourFilter, prevType43 = sandbox.typeFilter;
   sandbox.LS.set("bf:bottom", []);
   check("bottom: starts unbottomed", sandbox.isBottomed("3001|Black"), false);
@@ -2156,15 +2157,20 @@ async function main() {
   check("bottom: unset sticks", sandbox.isBottomed("3001|Black"), false);
   sandbox.saveCounts("10294-1", { "300126-3001-Black": 6, "4211064-3747-Dark_Stone_Grey": 2, "4541538-30385-Transparent_Blue": 2 });
   sandbox.setBottomed("3001|Black", true);
-  // A filter that excludes the bottomed piece still shows it, in
-  // Find later, and nothing else.
-  sandbox.statusFilter = "done"; sandbox.colourFilter = "Dark Grey"; sandbox.typeFilter = "all";
+  // A colour filter that excludes the bottomed piece still shows
+  // it, in Find later, and nothing else. (Status must match since
+  // v3.71 — the piece is still needed, so "needed" it is.)
+  sandbox.statusFilter = "needed"; sandbox.colourFilter = "Dark Grey"; sandbox.typeFilter = "all";
   sandbox.setSelected(["10294-1"]);
   while (sandbox.viewPending.length || sandbox.bottomPending.length) sandbox.renderNextChunk();
   check("bottom: Find later banner renders", $("setView").children.filter((n) => n.className === "find-later-banner").map((n) => n.textContent), ["FIND LATER"]);
   const flOnlyGrids = $("setView").children.filter((n) => n.className === "card-grid");
-  check("bottom: only the Find later grid when the filter hides the rest", flOnlyGrids.length, 1);
-  check("bottom: the bottomed card is in Find later", flOnlyGrids[0].children.some((c) => (c.dataset.key || "").indexOf("3001-Black") >= 0), true);
+  const flGrid43 = flOnlyGrids.find((g) => g.dataset.section === "bottom");
+  check("bottom: Find later grid renders despite colour filter", !!flGrid43, true);
+  check("bottom: the bottomed card is in Find later", flGrid43.children.some((c) => (c.dataset.key || "").indexOf("3001-Black") >= 0), true);
+  check("bottom: colour filter still hides it from main",
+    flOnlyGrids.filter((g) => g.dataset.section === "main")
+      .every((g) => !g.children.some((c) => (c.dataset.key || "").indexOf("3001-Black") >= 0)), true);
   // Unfiltered: the main list holds the other pieces, Find later
   // holds the bottomed one, after the main list.
   sandbox.colourFilter = "all"; sandbox.statusFilter = "needed";
@@ -3454,7 +3460,7 @@ async function main() {
   // v3.50: the sidebar footer shows the app version under Change
   // password, reading the same constant the header carries.
   check("version49: footer shows the app version", $("appVersion").textContent, "v" + sandbox.APP_VERSION);
-  check("version70: app version is 3.70", sandbox.APP_VERSION, "3.70");
+  check("version71: app version is 3.71", sandbox.APP_VERSION, "3.71");
   // Escape closes it the same way as X: back() first, hidden on popstate.
   const escBacksBefore = hist37.filter((c) => c[0] === "back").length;
   sandbox.document.listeners.keydown[0]({ key: "Escape" });
@@ -4751,6 +4757,70 @@ async function main() {
     check("card70: build list covered badge kept",
       findAll70(row70, "build-kinda-badge").map((b) => b.textContent), ["covered by kinda"]);
     sandbox.kindaBySet["8961-1"] = {}; sandbox.saveKinda("8961-1");
+  }
+
+  // --- v3.71 — Find later obeys the status filter (Joseph's
+  // screenshot: done blue crystal, green outline, showing under
+  // Still needed). Colour/type bypass stays; done is green on
+  // cards and build rows alike.
+  {
+    sandbox.user = null;
+    sandbox.setKindaOn(true);
+    sandbox.kindaBySet["8961-1"] = {}; sandbox.saveKinda("8961-1");
+    const inv71 = sandbox.getInventory("8961-1");
+    const crystal71 = inv71.items.find((it) => sandbox.partNumOf(it) === "30153");
+    const lot71 = { ...crystal71, setKey: "8961-1" };
+    sandbox.LS.set("bf:bottom", []);
+    sandbox.setBottomed(sandbox.partKeyOf(lot71), true);
+    inv71.items.forEach((it) => { sandbox.remainingBySet["8961-1"][it.id] = it.qty; });
+    sandbox.remainingBySet["8961-1"][crystal71.id] = 0; // done, like the screenshot
+    sandbox.saveCounts("8961-1", sandbox.remainingBySet["8961-1"]);
+    sandbox.colourFilter = "all"; sandbox.typeFilter = "all";
+    const grids71 = () => $("setView").children.filter((n) => n.className === "card-grid");
+    const inFindLater71 = () => grids71().some((g) => g.dataset.section === "bottom" &&
+      g.children.some((c) => (c.dataset.key || "").indexOf(crystal71.id) >= 0));
+    const drain71 = () => { while (sandbox.totalPending()) sandbox.renderNextChunk(); };
+
+    sandbox.statusFilter = "needed";
+    check("later71: done bottomed not visible under Still needed", sandbox.cardVisibleInView(lot71), false);
+    sandbox.setSelected(["8961-1"]); drain71();
+    check("later71: done crystal absent from Find later (Still needed)", inFindLater71(), false);
+    check("later71: no Find later banner when its only piece is done",
+      $("setView").children.filter((n) => n.className === "find-later-banner").length, 0);
+
+    sandbox.statusFilter = "done";
+    check("later71: done bottomed visible under Done", sandbox.cardVisibleInView(lot71), true);
+    sandbox.setSelected(["8961-1"]); drain71();
+    check("later71: done crystal in Find later (Done)", inFindLater71(), true);
+    const doneCard71 = grids71().find((g) => g.dataset.section === "bottom").children[0];
+    check("later71: done card carries green done class",
+      doneCard71.className.split(" ").includes("done"), true);
+
+    sandbox.statusFilter = "all";
+    sandbox.setSelected(["8961-1"]); drain71();
+    check("later71: done crystal in Find later (All)", inFindLater71(), true);
+
+    // Still-needed bottomed piece: hidden under Done, shown under
+    // Still needed even when the colour filter excludes it.
+    sandbox.remainingBySet["8961-1"][crystal71.id] = crystal71.qty;
+    sandbox.saveCounts("8961-1", sandbox.remainingBySet["8961-1"]);
+    sandbox.statusFilter = "done";
+    check("later71: needed bottomed hidden under Done", sandbox.cardVisibleInView(lot71), false);
+    sandbox.statusFilter = "needed"; sandbox.colourFilter = "Red";
+    check("later71: colour filter still bypassed in Find later", sandbox.cardVisibleInView(lot71), true);
+    sandbox.setSelected(["8961-1"]); drain71();
+    check("later71: needed crystal in Find later despite Red filter", inFindLater71(), true);
+    sandbox.colourFilter = "all";
+    check("later71: banner no longer claims all filters bypassed",
+      sandbox.SECTION_BANNERS.bottom[1].indexOf("no matter what the filters") >= 0, false);
+
+    // Done green is consistent: build-list Need 0 row is need-none.
+    sandbox.remainingBySet["8961-1"][crystal71.id] = 0;
+    sandbox.saveCounts("8961-1", sandbox.remainingBySet["8961-1"]);
+    check("later71: build row done class", sandbox.buildRow(lot71).className.split(" ").includes("need-none"), true);
+    sandbox.LS.set("bf:bottom", []);
+    sandbox.statusFilter = "needed";
+    sandbox.setSelected(["8961-1"]);
   }
 
   invokeHandler = null;
