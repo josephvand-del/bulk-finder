@@ -2942,14 +2942,14 @@ function cardMatches(item) {
 }
 
 // v3.71 audit: Find later bypassed EVERY filter, so a done piece
-// parked there (green outline) still showed under "Still needed".
-// A bottomed piece now obeys the status filter like any other card
-// — Still needed hides done, Done hides still-needed, All shows
-// both — while colour/type stay bypassed: set-aside pieces remain
-// findable whatever colour/type filter is on. This is the one
-// visibility predicate for partitioning, taps, and remote updates.
+// parked there (green outline) still showed under "Still needed",
+// and every set-aside piece showed whatever colour was picked.
+// Find later now obeys ALL active filters (status, colour, type)
+// exactly like the main list — Joseph: press Lime Green and Find
+// later shows only lime green. (There is no card search filter in
+// this view.) One visibility predicate for partitioning, taps,
+// pending queues, and remote updates.
 function cardVisibleInView(item) {
-  if (isBottomed(partKeyOf(item))) return statusMatches(item);
   return cardMatches(item);
 }
 
@@ -3059,6 +3059,7 @@ var semiGrid = null;     // semi-covered-by-kinda grid (v3.67)
 var coveredGrid = null;  // covered-by-kinda grid (v3.67)
 var findLaterGrid = null; // the Find later grid, created on first bottom card
 var sectionBanners = {}; // section key -> banner element, for insert order
+var sectionNotes = {}; // section key -> hint note under its banner
 var viewSentinel = null; // the "Show more" footer, kept last in the view
 var viewMoreBtn = null;
 var viewObserver = null; // IntersectionObserver auto-loading next batches
@@ -3094,10 +3095,10 @@ var viewObserver = null; // IntersectionObserver auto-loading next batches
  * key, like the price sorts.
  * Find later: holding a card asks "Bottom?" and parks the piece in
  * a Find later section at the bottom of the list. Bottomed pieces
- * bypass the colour/type filters but obey the status filter
- * (v3.71: a done Find-later piece no longer shows under Still
- * needed), ordered among themselves by the active sort. State is
- * the part key
+ * obey every active filter (status, colour, type) exactly like
+ * the main list (v3.71 — they used to bypass all of them), and
+ * the section heading hides when nothing in it matches. Ordered
+ * among themselves by the active sort. State is the part key
  * (partNum|colour), so a piece stays bottomed across sets and
  * sessions; it lives in localStorage only, never in the cloud. */
 var VIEW_SORTS = ['volAsc', 'volDesc', 'needDesc', 'needAsc', 'groupAsc', 'priceAsc', 'priceDesc'];
@@ -3407,6 +3408,7 @@ function renderSetView() {
   coveredGrid = null;
   findLaterGrid = null;
   sectionBanners = {};
+  sectionNotes = {};
   viewSentinel = null;
   viewMoreBtn = null;
   if (!selectedKeys.length || !items.length) {
@@ -3442,8 +3444,8 @@ function renderSetView() {
   // carry no set tag in a combined view; the set a part came from is
   // needless information there. The list is the merged view (v3.32):
   // one card per like piece when several sets are selected. Bottomed
-  // pieces render in Find later, bypassing colour/type filters but
-  // obeying the status filter (v3.71).
+  // pieces render in Find later, filtered by every active filter
+  // exactly like the main list (v3.71).
   // v3.67 audit: rebuild the filter dropdowns BEFORE partitioning —
   // a stale colour selection resets to All here, and the cards must
   // be filtered by the reset value, not the stale one (which left
@@ -3453,7 +3455,7 @@ function renderSetView() {
   var list = viewList();
   var main = [], semi = [], covered = [], bottom = [];
   list.forEach(function (it) {
-    if (isBottomed(partKeyOf(it))) { if (statusMatches(it)) bottom.push(it); }
+    if (isBottomed(partKeyOf(it))) { if (cardMatches(it)) bottom.push(it); }
     else if (cardMatches(it)) {
       // v3.67: kinda cards sink below the main list into their own
       // sections — semi-covered first, fully covered at the bottom
@@ -3510,7 +3512,7 @@ var SECTION_ORDER = ['main', 'semi', 'covered', 'bottom'];
 var SECTION_BANNERS = {
   semi: ['SEMI-COVERED BY KINDA', 'Pieces with a semi-correct placeholder for some of what is left — still hunting the rest.'],
   covered: ['COVERED BY KINDA', 'Every piece left has a semi-correct placeholder. Tap \u2248+ on a card to accept them as found (hold \u2248+ to remove one).'],
-  bottom: ['FIND LATER', 'Pieces you set aside — they stay here whatever colour or type filter is on. Hold one again to bring it back.']
+  bottom: ['FIND LATER', 'Pieces you set aside — filtered like the main list. Hold one again to bring it back.']
 };
 function sectionGrid(key) {
   if (key === 'main') return viewMainGrid;
@@ -3529,6 +3531,7 @@ function ensureSectionGrid(key) {
     var banner = el('h3', key === 'bottom' ? 'find-later-banner' : 'kinda-section-banner', SECTION_BANNERS[key][0]);
     var note = el('p', 'tier-note', SECTION_BANNERS[key][1]);
     sectionBanners[key] = banner;
+    sectionNotes[key] = note;
     nodes = [banner, note, grid];
   } else {
     nodes = [grid];
@@ -3549,6 +3552,27 @@ function ensureSectionGrid(key) {
   else if (key === 'covered') coveredGrid = grid;
   else findLaterGrid = grid;
   return grid;
+}
+// v3.71: a section whose last visible card was hidden by a tap
+// (and with nothing left pending) loses its heading, hint, and
+// grid entirely — no FIND LATER banner over an empty section.
+function pruneEmptySection(key) {
+  if (!key || key === 'main') return;
+  var grid = sectionGrid(key);
+  if (!grid || pendingFor(key).length) return;
+  var kids = grid.children || [];
+  for (var i = 0; i < kids.length; i++) {
+    if (kids[i].style.display !== 'none') return;
+  }
+  [sectionBanners[key], sectionNotes[key], grid].forEach(function (n) {
+    if (n && n.parentNode) n.parentNode.removeChild(n);
+    else if (n && n.remove) n.remove();
+  });
+  delete sectionBanners[key];
+  delete sectionNotes[key];
+  if (key === 'semi') semiGrid = null;
+  else if (key === 'covered') coveredGrid = null;
+  else findLaterGrid = null;
 }
 function ensureMainGrid() { return ensureSectionGrid('main'); }
 function ensureFindLaterGrid() { return ensureSectionGrid('bottom'); }
@@ -4906,11 +4930,13 @@ function updateOneCard(item) {
       badge.parentNode.removeChild(badge);
     } else if (badge && badge.remove) badge.remove();
   }
-  // If the tap moved the card out of the active filter, hide it.
-  // Bottomed cards obey status only (v3.71), so a colour/type
-  // filter never hides a Find-later card on a tap.
-  if (!cardVisibleInView(view)) card.style.display = 'none';
-  else if (card.style.display === 'none') card.style.display = '';
+  // If the tap moved the card out of the active filters, hide it
+  // (Find later included, v3.71) and drop its section heading if
+  // that was the section's last visible card.
+  if (!cardVisibleInView(view)) {
+    card.style.display = 'none';
+    pruneEmptySection(card.dataset.section);
+  } else if (card.style.display === 'none') card.style.display = '';
   // v3.67: a kinda tap can move the card between sections — put it
   // in its new section's grid at its sorted spot among rendered
   // cards, instead of leaving it stranded in the old section.
@@ -5805,6 +5831,7 @@ function renderBulkListView() {
   coveredGrid = null;
   findLaterGrid = null;
   sectionBanners = {};
+  sectionNotes = {};
   viewSentinel = null;
   viewMoreBtn = null;
   if (!list) { bulkViewId = null; showEmpty(); return; }
@@ -6322,6 +6349,7 @@ function renderOptimizerView() {
   coveredGrid = null;
   findLaterGrid = null;
   sectionBanners = {};
+  sectionNotes = {};
   viewSentinel = null;
   viewMoreBtn = null;
   if (!list) { optViewId = null; bulkViewId = null; showEmpty(); return; }
