@@ -775,3 +775,17 @@ img.black-photo { filter: url(#bf-black-gamma); }
 
 /* v3.75: kinda rows in the scan popup read amber, like kinda everywhere */
 .hunt-choice.assign-kinda { border-color: #d97706; }
+
+/* v3.76 — scan popups scroll their list, not the page: a common part
+ * kinda-matches dozens of tracked sets and the centred box ran past
+ * the fold with no scroll (Joseph's screenshot, Dec 13). Same shape
+ * as the optimizer apply popup: box caps at viewport height, title /
+ * note / Cancel stay put, only the choices scroll. */
+.scan-assign .confirm-box, .hunt-chooser .confirm-box { max-height: calc(100vh - 32px); max-height: calc(100dvh - 32px); display: flex; flex-direction: column; }
+.scan-assign-list, .scan-picker-list { overflow-y: auto; min-height: 0; flex: 1 1 auto; -webkit-overflow-scrolling: touch; }
+.scan-assign .confirm-box > h3, .scan-assign .confirm-box > p, .scan-assign .confirm-box > button { flex-shrink: 0; }
+
+.assign-row { cursor: default; }
+.assign-qty-row { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+.assign-qty { font-weight: 700; min-width: 52px; text-align: center; }
+.assign-qty-row .assign-add { margin-left: auto; }

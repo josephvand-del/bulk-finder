@@ -2413,16 +2413,16 @@ async function main() {
   check("assign: bulk list is the first row", sandbox.scanAssignList.children[0].textContent, "Add to bulk list");
   check("assign: bulk row names the list and its piece count", sandbox.scanAssignList.children[0].children[0].textContent, "Assign test · 1 pieces");
   const assignRows = sandbox.scanAssignList.children.slice(1);
-  check("assign: every set needing the piece is listed", assignRows.map((b) => b.textContent).sort(), ["Add to Crystal Sweeper inventory", "Add to Test Set 2 inventory", "Add to Test Ship inventory", "Add to test-2 inventory"]);
-  const assignRow8961 = assignRows.find((b) => b.textContent === "Add to Crystal Sweeper inventory");
-  const assignRow10294 = assignRows.find((b) => b.textContent === "Add to Test Ship inventory");
-  const assignRow10305 = assignRows.find((b) => b.textContent === "Add to Test Set 2 inventory");
-  const assignRowTest2 = assignRows.find((b) => b.textContent === "Add to test-2 inventory");
-  check("assign: 8961-1 row shows its need and progress", assignRow8961.children[0].textContent, "Needs 6 · 14/430 pieces found");
-  check("assign: 10294-1 row shows its need and progress", assignRow10294.children[0].textContent, "Needs 6 · 0/10 pieces found");
-  check("assign: 10305-1 row shows its need and progress", assignRow10305.children[0].textContent, "Needs 3 · 0/5 pieces found");
-  check("assign: test-2 row shows its need and progress", assignRowTest2.children[0].textContent, "Needs 2 · 0/3 pieces found");
-  assignRow8961.listeners.click[0]();
+  check("assign: every set needing the piece is listed", assignRows.map((b) => b.children[0].textContent).sort(), ["Add to Crystal Sweeper inventory", "Add to Test Set 2 inventory", "Add to Test Ship inventory", "Add to test-2 inventory"]);
+  const assignRow8961 = assignRows.find((b) => b.children[0].textContent === "Add to Crystal Sweeper inventory");
+  const assignRow10294 = assignRows.find((b) => b.children[0].textContent === "Add to Test Ship inventory");
+  const assignRow10305 = assignRows.find((b) => b.children[0].textContent === "Add to Test Set 2 inventory");
+  const assignRowTest2 = assignRows.find((b) => b.children[0].textContent === "Add to test-2 inventory");
+  check("assign: 8961-1 row shows its need and progress", assignRow8961.children[1].textContent, "Needs 6 · 14/430 pieces found");
+  check("assign: 10294-1 row shows its need and progress", assignRow10294.children[1].textContent, "Needs 6 · 0/10 pieces found");
+  check("assign: 10305-1 row shows its need and progress", assignRow10305.children[1].textContent, "Needs 3 · 0/5 pieces found");
+  check("assign: test-2 row shows its need and progress", assignRowTest2.children[1].textContent, "Needs 2 · 0/3 pieces found");
+  assignRow8961.children[2].children[3].listeners.click[0]();
   check("assign: tapping 8961-1 credits the piece there", JSON.parse(sandbox.localStorage.getItem("bf:counts:8961-1"))["300126-3001-Black"], 5);
   check("assign: piece leaves the bulk list", sandbox.findBulkList(assignList.id).parts, []);
   check("assign: popup closes after assigning", sandbox.scanAssignModal.hidden, true);
@@ -2440,7 +2440,7 @@ async function main() {
   sandbox.scanDoneBtn.listeners.click[0]();
   check("assign75: red piece opens kinda popup", sandbox.scanAssignModal.hidden, false);
   check("assign75: kinda row for Crystal Sweeper",
-    sandbox.scanAssignList.children.some((b) => b.textContent === "≈ Kinda for Crystal Sweeper"), true);
+    sandbox.scanAssignList.children.some((b) => b.children[0].textContent === "≈ Kinda for Crystal Sweeper"), true);
   sandbox.closeScanAssign();
   check("assign75: closing returns to scanning", sandbox.scanControlsEl.hidden, false);
   check("assign: red piece stays in the bulk list", sandbox.findBulkList(assignList.id).parts.length, 2);
@@ -2735,9 +2735,9 @@ async function main() {
   sandbox.scanQtyPlusBtn.listeners.click[0]();
   sandbox.scanDoneBtn.listeners.click[0]();
   check("qty-assign: popup opens", sandbox.scanAssignModal.hidden, false);
-  const assignQtyRow = sandbox.scanAssignList.children.slice(1).find((b) => b.textContent === "Add to Test Set 2 inventory");
-  check("qty-assign: Test Set 2 row shows its need of 2", assignQtyRow.children[0].textContent, "Needs 2 · 1/5 pieces found");
-  assignQtyRow.listeners.click[0]();
+  const assignQtyRow = sandbox.scanAssignList.children.slice(1).find((b) => b.children[0].textContent === "Add to Test Set 2 inventory");
+  check("qty-assign: Test Set 2 row shows its need of 2", assignQtyRow.children[1].textContent, "Needs 2 · 1/5 pieces found");
+  assignQtyRow.children[2].children[3].listeners.click[0]();
   check("qty-assign: set credited up to its need of 2", JSON.parse(sandbox.localStorage.getItem("bf:counts:10305-1"))["300126-3001-Black"], 0);
   check("qty-assign: remainder 1 stays in the bulk list", sandbox.findBulkList(assignQtyList.id).parts, [{ part: "3001", name: "Brick 2 x 4", colour: "Black", qty: 1, kinda: 0, img: "https://img.bricklink.com/ItemImage/PN/11/3001.png" }]);
   check("qty-assign: popup closes after assigning", sandbox.scanAssignModal.hidden, true);
@@ -3458,7 +3458,7 @@ async function main() {
   // v3.50: the sidebar footer shows the app version under Change
   // password, reading the same constant the header carries.
   check("version49: footer shows the app version", $("appVersion").textContent, "v" + sandbox.APP_VERSION);
-  check("version75: app version is 3.75", sandbox.APP_VERSION, "3.75");
+  check("version76: app version is 3.76", sandbox.APP_VERSION, "3.76");
   // Escape closes it the same way as X: back() first, hidden on popstate.
   const escBacksBefore = hist37.filter((c) => c[0] === "back").length;
   sandbox.document.listeners.keydown[0]({ key: "Escape" });
@@ -4992,10 +4992,10 @@ async function main() {
     sandbox.scanDoneBtn.listeners.click[0]();
     check("just75: popup opens", sandbox.scanAssignModal.hidden, false);
     check("just75: no bulk row", sandbox.scanAssignList.children.some((b) => b.textContent === "Add to bulk list"), false);
-    const exact75 = sandbox.scanAssignList.children.find((b) => b.textContent === "Add to Crystal Sweeper inventory");
+    const exact75 = sandbox.scanAssignList.children.find((b) => b.children[0].textContent === "Add to Crystal Sweeper inventory");
     check("just75: exact set row offered", !!exact75, true);
     const before75 = JSON.parse(sandbox.localStorage.getItem("bf:counts:8961-1"))["300126-3001-Black"];
-    exact75.listeners.click[0]();
+    exact75.children[2].children[3].listeners.click[0]();
     check("just75: credited to set inventory",
       JSON.parse(sandbox.localStorage.getItem("bf:counts:8961-1"))["300126-3001-Black"], before75 - 1);
     // Kinda: red 3001, Crystal Sweeper needs black.
@@ -5003,9 +5003,9 @@ async function main() {
     sandbox.scanColourSel.value = "Red";
     sandbox.scanColourSel.listeners.change[0]({ target: sandbox.scanColourSel });
     sandbox.scanDoneBtn.listeners.click[0]();
-    const kinda75 = sandbox.scanAssignList.children.find((b) => b.textContent === "≈ Kinda for Crystal Sweeper");
+    const kinda75 = sandbox.scanAssignList.children.find((b) => b.children[0].textContent === "≈ Kinda for Crystal Sweeper");
     check("just75: kinda row offered", !!kinda75, true);
-    kinda75.listeners.click[0]();
+    kinda75.children[2].children[3].listeners.click[0]();
     check("just75: kinda credited", sandbox.rawKindaOfLot({ setKey: "8961-1", id: "300126-3001-Black", qty: 16 }) >= 1, true);
     sandbox.kindaBySet["8961-1"] = {}; sandbox.saveKinda("8961-1");
     // Not needed anywhere.
@@ -5015,6 +5015,30 @@ async function main() {
     check("just75: not-needed message", sandbox.scanAssignNote.hidden, false);
     check("just75: not-needed text", sandbox.scanAssignNote.textContent.startsWith("Not needed"), true);
     sandbox.closeScanAssign();
+  }
+
+  // --- v3.76 — scan popup lists carry the scroll class.
+  check("scroll76: assign list scrolls", sandbox.scanAssignList.className, "scan-assign-list");
+  sandbox.openScanPicker();
+  check("scroll76: picker list scrolls", sandbox.scanPickerList.className, "scan-picker-list");
+  sandbox.hideScanPicker();
+
+  // Stepper: scan 4, send only 2 to the set.
+  {
+    sandbox.scanState.lastColour = "Black";
+    sandbox.handleIdentified(null, "3001", "Brick 2 x 4", 0.97, "data:image/jpeg;base64,js4");
+    sandbox.setScanQty(4);
+    sandbox.scanDoneBtn.listeners.click[0]();
+    const row76 = sandbox.scanAssignList.children.find((b) => b.children[0] && b.children[0].textContent === "Add to Crystal Sweeper inventory");
+    const ctl76 = row76.children[2];
+    check("step76: starts at 4 of 4", ctl76.children[1].textContent, "4 of 4");
+    ctl76.children[0].listeners.click[0]();
+    ctl76.children[0].listeners.click[0]();
+    check("step76: minus twice is 2 of 4", ctl76.children[1].textContent, "2 of 4");
+    const before76 = JSON.parse(sandbox.localStorage.getItem("bf:counts:8961-1"))["300126-3001-Black"];
+    ctl76.children[3].listeners.click[0]();
+    check("step76: only 2 credited",
+      JSON.parse(sandbox.localStorage.getItem("bf:counts:8961-1"))["300126-3001-Black"], before76 - 2);
   }
 
   invokeHandler = null;
