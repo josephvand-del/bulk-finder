@@ -1,4 +1,4 @@
-/* Bulk Finder v3.71 — multi-set LEGO bulk-hunt tracker.
+/* Bulk Finder v3.72 — multi-set LEGO bulk-hunt tracker.
  *
  * Single-page app, no framework. Static files on GitHub Pages.
  * Backend: Supabase (Postgres + Auth). The app is LOCAL-FIRST:
@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '3.71';
+var APP_VERSION = '3.72';
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -484,6 +484,33 @@ function buildRowRank(lot) {
   if (st.kinda <= 0) return 0;
   return st.covered ? 2 : 1;
 }
+// v3.72: a tap that would move a card/row to another section waits
+// ~2s before relocating, so Joseph can tap again (more pieces found)
+// before it jumps away. Every new tap resets the timer; counts and
+// badges update immediately, only the relocation is delayed.
+var SECTION_MOVE_DELAY_MS = 2000;
+var pendingSectionMoves = {}; // cardKey -> timer (set cards)
+var buildRankHolds = {};      // setKey|lotId -> { rank, timer } (build list)
+function buildLotKey(lot) { return lot.setKey + '|' + lot.id; }
+function effectiveBuildRank(lot) {
+  var hold = buildRankHolds[buildLotKey(lot)];
+  return hold ? hold.rank : buildRowRank(lot);
+}
+function holdBuildRank(lot, rank) {
+  var key = buildLotKey(lot);
+  if (buildRankHolds[key]) clearTimeout(buildRankHolds[key].timer);
+  buildRankHolds[key] = {
+    rank: rank,
+    timer: setTimeout(function () {
+      delete buildRankHolds[key];
+      if (buildPanel && !buildPanel.hidden) renderBuildPanel();
+    }, SECTION_MOVE_DELAY_MS)
+  };
+}
+function clearBuildRankHolds() {
+  Object.keys(buildRankHolds).forEach(function (k) { clearTimeout(buildRankHolds[k].timer); });
+  buildRankHolds = {};
+}
 function setRawKinda(lot, nextRaw, queueCloud) {
   nextRaw = Math.max(0, Math.floor(Number(nextRaw) || 0));
   var map = loadKinda(lot.setKey);
@@ -553,29 +580,43 @@ function confirmAcceptKinda(item, after) {
 }
 // Long-press = decrement, tap = increment. Movement cancels (scroll
 // stays scroll), and the click after a long-press is swallowed.
+// v3.72 audit: the 500ms timer raced Android's own long-press
+// (context menu / text selection / image callout), which can
+// pointercancel the gesture first — Joseph's hold did nothing.
+// 450ms beats the OS threshold, contextmenu during a hold fires the
+// long-press as a fallback (deduped), pointerleave no longer
+// cancels (it fires spuriously drifting over child elements), and
+// the movement threshold is 14px so an in-hand hold survives tremor.
+var LONG_PRESS_MS = 450;
 function attachKindaPress(btn, onTap, onLong) {
-  var timer = null, startX = 0, startY = 0;
-  function cancel() { if (timer) { clearTimeout(timer); timer = null; } }
+  var timer = null, startX = 0, startY = 0, pointerId = null;
+  function cancel() { if (timer) { clearTimeout(timer); timer = null; } pointerId = null; }
+  function fire() {
+    if (!timer) return;
+    clearTimeout(timer); timer = null; pointerId = null;
+    btn._kindaSuppressClick = true;
+    setTimeout(function () { btn._kindaSuppressClick = false; }, 1000);
+    onLong();
+  }
+  function mine(e) {
+    return pointerId === null || pointerId === undefined ||
+      e.pointerId === undefined || e.pointerId === pointerId;
+  }
   btn.addEventListener('pointerdown', function (e) {
+    if (timer) return; // second finger never restarts the hold
     if (e.button !== undefined && e.button !== 0) return;
     startX = e.clientX || 0; startY = e.clientY || 0;
-    cancel();
-    timer = setTimeout(function () {
-      timer = null;
-      btn._kindaSuppressClick = true;
-      setTimeout(function () { btn._kindaSuppressClick = false; }, 1000);
-      onLong();
-    }, 500);
+    pointerId = e.pointerId;
+    timer = setTimeout(fire, LONG_PRESS_MS);
   });
   btn.addEventListener('pointermove', function (e) {
-    if (!timer) return;
+    if (!timer || !mine(e)) return;
     var dx = (e.clientX || 0) - startX, dy = (e.clientY || 0) - startY;
-    if (dx * dx + dy * dy > 100) cancel();
+    if (dx * dx + dy * dy > 196) cancel();
   });
-  btn.addEventListener('pointerup', cancel);
-  btn.addEventListener('pointercancel', cancel);
-  btn.addEventListener('pointerleave', cancel);
-  btn.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+  btn.addEventListener('pointerup', function (e) { if (mine(e)) cancel(); });
+  btn.addEventListener('pointercancel', function (e) { if (mine(e)) cancel(); });
+  btn.addEventListener('contextmenu', function (e) { e.preventDefault(); fire(); });
   btn.addEventListener('click', function () {
     if (btn._kindaSuppressClick) { btn._kindaSuppressClick = false; return; }
     onTap();
@@ -4111,7 +4152,7 @@ var buildTypeFilter = 'all';
 var buildColourSelectEl = null;
 var buildTypeSelectEl = null;
 function openBuildPanel(setNum, setName) {
-  if (buildSetNum !== setNum) { buildColourFilter = 'all'; buildTypeFilter = 'all'; }
+  if (buildSetNum !== setNum) { buildColourFilter = 'all'; buildTypeFilter = 'all'; clearBuildRankHolds(); }
   buildSetNum = setNum;
   buildSetName = setName || setNum;
   var viewer = $('instrViewer');
@@ -4178,10 +4219,10 @@ function renderBuildPanel() {
   var filters = el('div', 'build-filters');
   buildColourSelectEl = document.createElement('select');
   buildColourSelectEl.setAttribute('aria-label', 'Filter build list by colour');
-  buildColourSelectEl.addEventListener('change', function () { buildColourFilter = buildColourSelectEl.value; renderBuildPanel(); });
+  buildColourSelectEl.addEventListener('change', function () { buildColourFilter = buildColourSelectEl.value; clearBuildRankHolds(); renderBuildPanel(); });
   buildTypeSelectEl = document.createElement('select');
   buildTypeSelectEl.setAttribute('aria-label', 'Filter build list by type');
-  buildTypeSelectEl.addEventListener('change', function () { buildTypeFilter = buildTypeSelectEl.value; renderBuildPanel(); });
+  buildTypeSelectEl.addEventListener('change', function () { buildTypeFilter = buildTypeSelectEl.value; clearBuildRankHolds(); renderBuildPanel(); });
   filters.appendChild(buildColourSelectEl);
   filters.appendChild(buildTypeSelectEl);
   buildPanel.appendChild(filters);
@@ -4230,7 +4271,7 @@ function renderBuildPanel() {
       buildPanel.appendChild(el('div', 'build-colour', c));
       // v3.68: stable sort by buildRowRank — original order kept
       // inside each rank, grouping/filters untouched.
-      byColour[c].slice().sort(function (a, b) { return buildRowRank(a) - buildRowRank(b); })
+      byColour[c].slice().sort(function (a, b) { return effectiveBuildRank(a) - effectiveBuildRank(b); })
         .forEach(function (lot) { buildPanel.appendChild(buildRow(lot)); });
     });
   });
@@ -4291,7 +4332,13 @@ function buildRow(lot) {
     var badge = el('button', 'kinda-badge bulk-kinda-badge build-kinda-badge' + (kst.covered ? ' kinda-badge-covered' : ''), kst.badge);
     badge.type = 'button';
     badge.disabled = !kst.covered;
-    if (kst.covered) badge.addEventListener('click', function () { confirmAcceptKinda(lot, renderBuildPanel); });
+    if (kst.covered) badge.addEventListener('click', function () {
+      var beforeRank = effectiveBuildRank(lot);
+      confirmAcceptKinda(lot, function () {
+        if (buildRowRank(lot) !== beforeRank) holdBuildRank(lot, beforeRank);
+        renderBuildPanel();
+      });
+    });
     text.appendChild(badge);
   }
   row.appendChild(text);
@@ -4316,8 +4363,8 @@ function buildRow(lot) {
     kbtn.setAttribute('aria-label', 'Add a semi-correct placeholder (hold to remove)');
     kbtn.disabled = rem === 0 || (kst && kst.covered);
     attachKindaPress(kbtn,
-      function () { changeKinda(lot, +1, renderBuildPanel); },
-      function () { changeKinda(lot, -1, renderBuildPanel); });
+      function () { buildKindaTap(lot, +1); },
+      function () { buildKindaTap(lot, -1); });
     stack.appendChild(kbtn);
     stack.appendChild(plus);
     row.appendChild(stack);
@@ -4327,8 +4374,17 @@ function buildRow(lot) {
   return row;
 }
 function buildStep(lot, delta) {
+  var beforeRank = effectiveBuildRank(lot);
   changeRemaining(lot, delta);
   buildDirty = true;
+  // v3.72: counts update now, the row sinks/rises after ~2s.
+  if (buildRowRank(lot) !== beforeRank) holdBuildRank(lot, beforeRank);
+  renderBuildPanel();
+}
+function buildKindaTap(lot, delta) {
+  var beforeRank = effectiveBuildRank(lot);
+  changeKinda(lot, delta, function () {});
+  if (buildRowRank(lot) !== beforeRank) holdBuildRank(lot, beforeRank);
   renderBuildPanel();
 }
 function markSetComplete(setNum) {
@@ -4472,46 +4528,67 @@ function buildCard(item) {
   }
 
   // v3.43 — hold a card to Bottom it into Find later (or take it back
-  // out). The hold must cancel on any real movement: the v3.30
-  // long-press fired while scrolling, so a drag over 10px kills the
-  // timer, and a hold on a counter button never starts one.
-  var lpTimer = null, lpX = 0, lpY = 0;
-  function lpCancel() { if (lpTimer) { clearTimeout(lpTimer); lpTimer = null; } }
+  // out). The hold must cancel on real movement (scroll stays
+  // scroll), and a hold on a counter button never starts one.
+  // v3.72 audit: Joseph's hold stopped working on the phone. The
+  // timer was 500ms — exactly Android's long-press threshold — so
+  // the OS context menu / text selection / image callout could
+  // pointercancel the gesture before (or as) the timer fired, and
+  // pointerleave cancelled spuriously when the finger drifted over
+  // a child element. Now: 450ms, contextmenu during a hold fires
+  // the confirm as a deduped fallback, no pointerleave cancel,
+  // 14px movement threshold, and the card shows an arming outline
+  // while the hold registers (CSS also kills selection/callout).
+  var lpTimer = null, lpX = 0, lpY = 0, lpPointerId = null;
+  function lpCancel() {
+    if (lpTimer) { clearTimeout(lpTimer); lpTimer = null; }
+    lpPointerId = null;
+    card.classList.remove('lp-arming');
+  }
+  function lpMine(e) {
+    return lpPointerId === null || lpPointerId === undefined ||
+      e.pointerId === undefined || e.pointerId === lpPointerId;
+  }
+  function lpFire() {
+    if (!lpTimer) return;
+    clearTimeout(lpTimer); lpTimer = null; lpPointerId = null;
+    card.classList.remove('lp-arming');
+    card._lpSuppress = true;
+    setTimeout(function () { card._lpSuppress = false; }, 1000);
+    // The confirm opens under the finger: the click that follows
+    // pointerup would land on the overlay and dismiss it at once,
+    // so overlay clicks are ignored for a beat after a hold.
+    confirmGuardUntil = Date.now() + 400;
+    var pk = partKeyOf(item);
+    var bottomed = isBottomed(pk);
+    showConfirm({
+      title: 'Bottom?',
+      message: bottomed ? 'Take this piece out of Find later and back into the main list?' : 'Move this piece to Find later at the bottom of the list?',
+      confirmLabel: bottomed ? 'Take out of Find later' : 'Move to Find later',
+      danger: false,
+      onConfirm: function () { setBottomed(pk, !bottomed); renderSetView(); }
+    });
+  }
   card.addEventListener('pointerdown', function (e) {
+    if (lpTimer) return; // second finger never restarts the hold
     if (e.target && typeof e.target.closest === 'function' && e.target.closest('button')) return;
     if (e.button !== undefined && e.button !== 0) return;
     lpX = e.clientX || 0; lpY = e.clientY || 0;
-    lpCancel();
-    lpTimer = setTimeout(function () {
-      lpTimer = null;
-      card._lpSuppress = true;
-      setTimeout(function () { card._lpSuppress = false; }, 1000);
-      // The confirm opens under the finger: the click that follows
-      // pointerup would land on the overlay and dismiss it at once,
-      // so overlay clicks are ignored for a beat after a hold.
-      confirmGuardUntil = Date.now() + 400;
-      var pk = partKeyOf(item);
-      var bottomed = isBottomed(pk);
-      showConfirm({
-        title: 'Bottom?',
-        message: bottomed ? 'Take this piece out of Find later and back into the main list?' : 'Move this piece to Find later at the bottom of the list?',
-        confirmLabel: bottomed ? 'Take out of Find later' : 'Move to Find later',
-        danger: false,
-        onConfirm: function () { setBottomed(pk, !bottomed); renderSetView(); }
-      });
-    }, 500);
+    lpPointerId = e.pointerId;
+    card.classList.add('lp-arming');
+    lpTimer = setTimeout(lpFire, LONG_PRESS_MS);
   });
   card.addEventListener('pointermove', function (e) {
-    if (!lpTimer) return;
+    if (!lpTimer || !lpMine(e)) return;
     var dx = (e.clientX || 0) - lpX, dy = (e.clientY || 0) - lpY;
-    if (dx * dx + dy * dy > 100) lpCancel();
+    if (dx * dx + dy * dy > 196) lpCancel();
   });
-  card.addEventListener('pointerup', lpCancel);
-  card.addEventListener('pointercancel', lpCancel);
-  card.addEventListener('pointerleave', lpCancel);
-  // Android fires a context menu on a long hold — the confirm is the
-  // menu here, so the browser's never shows on a card.
-  card.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+  card.addEventListener('pointerup', function (e) { if (lpMine(e)) lpCancel(); });
+  card.addEventListener('pointercancel', function (e) { if (lpMine(e)) lpCancel(); });
+  // Android fires contextmenu on a long hold — that IS the hold
+  // signal there, so it opens the confirm (deduped with the timer)
+  // instead of the browser menu ever showing on a card.
+  card.addEventListener('contextmenu', function (e) { e.preventDefault(); lpFire(); });
 
   var photo = el('div', 'photo');
   var img = document.createElement('img');
@@ -4528,6 +4605,7 @@ function buildCard(item) {
   img.src = photoUrls[0] || '';
   img.alt = ''; // no part names anywhere, photos speak for themselves
   img.loading = 'lazy';
+  img.draggable = false; // v3.72: a hold must not become an image drag
   img.addEventListener('error', function () {
     photoIdx++;
     if (photoIdx < photoUrls.length && img.src !== photoUrls[photoIdx]) { img.src = photoUrls[photoIdx]; return; }
@@ -4930,18 +5008,45 @@ function updateOneCard(item) {
       badge.parentNode.removeChild(badge);
     } else if (badge && badge.remove) badge.remove();
   }
-  // If the tap moved the card out of the active filters, hide it
-  // (Find later included, v3.71) and drop its section heading if
-  // that was the section's last visible card.
+  // v3.72: relocation (section change, or hiding when the tap moved
+  // the card out of the active filters — done under Still needed)
+  // waits ~2s so another tap can land first; each tap resets the
+  // timer. Counts/badge/outline above already updated. A card
+  // coming back into view shows at once.
+  var newSec = kindaSectionFor(view);
+  var visible = cardVisibleInView(view);
+  var hiddenNow = card.style.display === 'none';
+  var needsMove = !bulkViewId &&
+    ((card.dataset.section && card.dataset.section !== newSec) || (!visible && !hiddenNow));
+  var moveKey = cardKeyFor(view);
+  if (needsMove) {
+    if (pendingSectionMoves[moveKey]) clearTimeout(pendingSectionMoves[moveKey]);
+    pendingSectionMoves[moveKey] = setTimeout(function () {
+      delete pendingSectionMoves[moveKey];
+      var c = document.querySelector('.card[data-key="' + CSS.escape(moveKey) + '"]');
+      if (c) applyCardPlacement(c, viewItemForCard(c._item || view));
+    }, SECTION_MOVE_DELAY_MS);
+  } else {
+    if (pendingSectionMoves[moveKey]) {
+      clearTimeout(pendingSectionMoves[moveKey]);
+      delete pendingSectionMoves[moveKey];
+    }
+    applyCardPlacement(card, view);
+  }
+}
+
+// Put a rendered card where its current state belongs: hide it if
+// the filters exclude it (Find later included, v3.71; dropping its
+// section heading if it was the last visible card), else move it to
+// its section's grid at its sorted spot among rendered cards.
+function applyCardPlacement(card, view) {
   if (!cardVisibleInView(view)) {
     card.style.display = 'none';
     pruneEmptySection(card.dataset.section);
   } else if (card.style.display === 'none') card.style.display = '';
-  // v3.67: a kinda tap can move the card between sections — put it
-  // in its new section's grid at its sorted spot among rendered
-  // cards, instead of leaving it stranded in the old section.
   var newSec = kindaSectionFor(view);
   if (card.dataset.section && card.dataset.section !== newSec && !bulkViewId) {
+    var oldSec = card.dataset.section;
     card.dataset.section = newSec;
     var grid = ensureSectionGrid(newSec);
     var before = null;
@@ -4953,10 +5058,11 @@ function updateOneCard(item) {
     }
     if (before) grid.insertBefore(card, before);
     else grid.appendChild(card);
+    pruneEmptySection(oldSec);
+    if (card.style.display === 'none') pruneEmptySection(newSec);
     if (viewSentinel) $('setView').appendChild(viewSentinel);
   }
 }
-
 /* ---------- Sidebar ---------- */
 function setImageUrl(setMeta) {
   if (setMeta.set_img_url) return setMeta.set_img_url;

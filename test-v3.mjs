@@ -3455,7 +3455,7 @@ async function main() {
   // v3.50: the sidebar footer shows the app version under Change
   // password, reading the same constant the header carries.
   check("version49: footer shows the app version", $("appVersion").textContent, "v" + sandbox.APP_VERSION);
-  check("version71: app version is 3.71", sandbox.APP_VERSION, "3.71");
+  check("version72: app version is 3.72", sandbox.APP_VERSION, "3.72");
   // Escape closes it the same way as X: back() first, hidden on popstate.
   const escBacksBefore = hist37.filter((c) => c[0] === "back").length;
   sandbox.document.listeners.keydown[0]({ key: "Escape" });
@@ -4824,6 +4824,141 @@ async function main() {
     check("later71: build row done class", sandbox.buildRow(lot71).className.split(" ").includes("need-none"), true);
     sandbox.LS.set("bf:bottom", []);
     sandbox.statusFilter = "needed";
+    sandbox.setSelected(["8961-1"]);
+  }
+
+
+  // --- v3.72 — hold-to-Find-later audit fix + delayed section move.
+  // Hold: 450ms beats Android's long-press race, contextmenu during
+  // a hold fires it (deduped), pointerleave no longer cancels, 14px
+  // movement threshold. Move delay: a tap that changes section
+  // waits ~2s (reset per tap); counts update at once.
+  {
+    sandbox.user = null;
+    sandbox.setKindaOn(true);
+    sandbox.kindaBySet["8961-1"] = {}; sandbox.saveKinda("8961-1");
+    sandbox.LS.set("bf:bottom", []);
+    const inv72 = sandbox.getInventory("8961-1");
+    inv72.items.forEach((it) => { sandbox.remainingBySet["8961-1"][it.id] = it.qty; });
+    sandbox.saveCounts("8961-1", sandbox.remainingBySet["8961-1"]);
+    sandbox.statusFilter = "needed"; sandbox.colourFilter = "all"; sandbox.typeFilter = "all";
+    check("hold72: long-press beats OS threshold", sandbox.LONG_PRESS_MS, 450);
+    check("delay72: section move delay is 2s", sandbox.SECTION_MOVE_DELAY_MS, 2000);
+    const css72 = fs.readFileSync("styles.css", "utf8");
+    check("hold72: card kills selection/callout", css72.includes("-webkit-touch-callout: none") && css72.includes(".card.lp-arming"), true);
+    check("hold72: photo cannot drag or eat the hold", css72.includes("-webkit-user-drag: none"), true);
+
+    sandbox.setSelected(["8961-1"]);
+    while (sandbox.totalPending()) sandbox.renderNextChunk();
+    const grids72 = () => $("setView").children.filter((n) => n.className === "card-grid");
+    const card72 = (id) => {
+      for (const g of grids72()) {
+        const c = g.children.find((n) => (n.dataset.key || "").indexOf(id) >= 0);
+        if (c) return c;
+      }
+      return null;
+    };
+    // The stub document cannot query cards; teach it for this block
+    // so updateOneCard's rendered-card path really runs.
+    const origQS72 = doc.querySelector.bind(doc);
+    doc.querySelector = (sel) => {
+      const m = /data-key="([^"]+)"/.exec(sel || "");
+      if (!m) return null;
+      for (const g of grids72()) {
+        const c = g.children.find((n) => n.dataset.key === m[1]);
+        if (c) return c;
+      }
+      return null;
+    };
+
+    // Delayed move: kinda tap -> semi-covered, but the card stays
+    // put for the delay; a second tap resets the timer.
+    sandbox.SECTION_MOVE_DELAY_MS = 140;
+    const lot72 = { ...inv72.items.find((it) => sandbox.partNumOf(it) === "54200"), setKey: "8961-1" };
+    const semiCard72 = card72(lot72.id);
+    check("delay72: card starts in main", semiCard72.dataset.section, "main");
+    sandbox.changeKinda(lot72, +1);
+    check("delay72: kinda recorded at once", sandbox.rawKindaOfLot(lot72), 1);
+    check("delay72: card has not jumped yet", semiCard72.dataset.section, "main");
+    await sleep(80);
+    sandbox.changeKinda(lot72, +1); // resets the 140ms timer
+    await sleep(90); // 170ms since first tap, 90 since second
+    check("delay72: second tap reset the timer", semiCard72.dataset.section, "main");
+    await sleep(110);
+    check("delay72: card lands in semi-covered", semiCard72.dataset.section, "semi");
+
+    // Done under Still needed: hide is delayed too.
+    const plate72 = { ...inv72.items.find((it) => sandbox.partNumOf(it) === "3036"), setKey: "8961-1" };
+    const plateCard72 = card72(plate72.id);
+    sandbox.changeRemaining(plate72, -1);
+    check("delay72: done card still visible for a beat", plateCard72.style.display === "none", false);
+    await sleep(200);
+    check("delay72: done card hides after the delay", plateCard72.style.display, "none");
+    sandbox.changeRemaining(plate72, +1);
+
+    // Build list: row rank held for the delay, then it sinks.
+    const brick72 = { ...inv72.items.find((it) => sandbox.partNumOf(it) === "3001"), setKey: "8961-1" };
+    sandbox.remainingBySet["8961-1"][brick72.id] = 1;
+    sandbox.saveCounts("8961-1", sandbox.remainingBySet["8961-1"]);
+    sandbox.openBuildPanel("8961-1", "Crystal Sweeper");
+    const rowIdx72 = () => sandbox.buildPanel.children
+      .filter((n) => (n.className || "").split(" ").includes("build-row"))
+      .findIndex((r) => JSON.stringify(r.children.map((c) => c.textContent || "")).indexOf("Part 3001") >= 0 ||
+        r.children.some((c) => (c.children || []).some((x) => (x.textContent || "").indexOf("Part 3001") >= 0)));
+    const idxBefore72 = rowIdx72();
+    sandbox.buildStep(brick72, -1);
+    check("delay72: build row done at once", sandbox.remOf(brick72), 0);
+    check("delay72: build row has not sunk yet", rowIdx72(), idxBefore72);
+    check("delay72: effective rank held", sandbox.effectiveBuildRank(brick72), 0);
+    await sleep(220);
+    check("delay72: build row sank after the delay", rowIdx72() > idxBefore72, true);
+    check("delay72: effective rank released", sandbox.effectiveBuildRank(brick72), 3);
+    sandbox.remainingBySet["8961-1"][brick72.id] = brick72.qty;
+    sandbox.saveCounts("8961-1", sandbox.remainingBySet["8961-1"]);
+    sandbox.SECTION_MOVE_DELAY_MS = 2000;
+
+    // Hold: contextmenu (Android's long-press signal) fires the
+    // confirm at once, and the timer does not fire it twice.
+    sandbox.setSelected(["8961-1"]);
+    while (sandbox.totalPending()) sandbox.renderNextChunk();
+    const crystal72 = { ...inv72.items.find((it) => sandbox.partNumOf(it) === "30153"), setKey: "8961-1" };
+    let holdCard72 = card72(crystal72.id);
+    check("hold72: no pointerleave cancel listener", holdCard72.listeners.pointerleave, undefined);
+    holdCard72.listeners.pointerdown[0]({ clientX: 10, clientY: 10, button: 0, target: holdCard72 });
+    check("hold72: arming outline shows", holdCard72.className.split(" ").includes("lp-arming"), true);
+    holdCard72.listeners.contextmenu[0]({ preventDefault() {} });
+    check("hold72: contextmenu opens Bottom? confirm", sandbox.confirmModal.hidden, false);
+    check("hold72: confirm asks Bottom?", sandbox.confirmTitleEl.textContent, "Bottom?");
+    await sleep(600);
+    check("hold72: timer did not double-fire", sandbox.confirmModal.hidden, false);
+    sandbox.confirmYesEl.listeners.click[0]();
+    check("hold72: confirming bottoms the piece", sandbox.isBottomed(sandbox.partKeyOf(crystal72)), true);
+
+    // Hold again in Find later brings it back; small drift (12px)
+    // does not cancel the hold.
+    while (sandbox.totalPending()) sandbox.renderNextChunk();
+    holdCard72 = card72(crystal72.id);
+    check("hold72: card is in Find later", holdCard72.dataset.section, "bottom");
+    holdCard72.listeners.pointerdown[0]({ clientX: 10, clientY: 10, button: 0, target: holdCard72 });
+    holdCard72.listeners.pointermove[0]({ clientX: 22, clientY: 10 });
+    await sleep(600);
+    check("hold72: hold again opens confirm", sandbox.confirmModal.hidden, false);
+    check("hold72: confirm offers take-out", sandbox.confirmYesEl.textContent, "Take out of Find later");
+    sandbox.confirmYesEl.listeners.click[0]();
+    check("hold72: piece back out of Find later", sandbox.isBottomed(sandbox.partKeyOf(crystal72)), false);
+
+    // A real drag (scroll) still cancels.
+    while (sandbox.totalPending()) sandbox.renderNextChunk();
+    holdCard72 = card72(crystal72.id);
+    holdCard72.listeners.pointerdown[0]({ clientX: 10, clientY: 10, button: 0, target: holdCard72 });
+    holdCard72.listeners.pointermove[0]({ clientX: 60, clientY: 10 });
+    await sleep(600);
+    check("hold72: scroll drag cancels hold", sandbox.confirmModal.hidden, true);
+    check("hold72: arming outline cleared", holdCard72.className.split(" ").includes("lp-arming"), false);
+
+    doc.querySelector = origQS72;
+    sandbox.kindaBySet["8961-1"] = {}; sandbox.saveKinda("8961-1");
+    sandbox.LS.set("bf:bottom", []);
     sandbox.setSelected(["8961-1"]);
   }
 
