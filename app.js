@@ -1,4 +1,4 @@
-/* Bulk Finder v3.77 — multi-set LEGO bulk-hunt tracker.
+/* Bulk Finder v3.78 — multi-set LEGO bulk-hunt tracker.
  *
  * Single-page app, no framework. Static files on GitHub Pages.
  * Backend: Supabase (Postgres + Auth). The app is LOCAL-FIRST:
@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '3.77';
+var APP_VERSION = '3.78';
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -8178,7 +8178,7 @@ function ensureScanAssignModal() {
   var xBtn = document.createElement('button');
   xBtn.type = 'button'; xBtn.className = 'btn btn-quiet assign-x'; xBtn.textContent = '\u2715';
   xBtn.setAttribute('aria-label', 'Close');
-  xBtn.addEventListener('click', closeScanAssign);
+  xBtn.addEventListener('click', function () { hideScanAssign(); closeScan(); });
   headRow.appendChild(xBtn);
   box.appendChild(headRow);
   scanAssignSub = document.createElement('p');
@@ -8244,7 +8244,7 @@ function setsNeedingScannedPart(part, colour) {
     var inv = getInventory(key);
     if (!inv) return;
     var counts = LS.get(countsKey(meta.set_num), null);
-    var rem = 0, lot = null;
+    var rem = 0, tot = 0, lot = null;
     inv.items.forEach(function (l) {
       // An any-colour lot takes a piece of any colour of the part.
       if (partNumOf(l) !== part) return;
@@ -8257,11 +8257,10 @@ function setsNeedingScannedPart(part, colour) {
         copy.setKey = key;
         lot = copy;
       }
-      rem += r;
+      rem += r; tot += l.qty;
     });
     if (rem <= 0 || !lot) return;
-    var prog = setFoundTotal(key);
-    out.push({ setKey: key, setName: meta.set_name || key, lot: lot, rem: rem, found: prog.found, total: prog.total });
+    out.push({ setKey: key, setName: meta.set_name || key, lot: lot, rem: rem, qtyTotal: tot });
   });
   return out;
 }
@@ -8277,23 +8276,20 @@ function setsKindaForScannedPart(part, colour) {
     var inv = getInventory(key);
     if (!inv) return;
     var counts = LS.get(countsKey(meta.set_num), null);
-    var rem = 0, lot = null, colours = [];
+    var byColour = {};
     inv.items.forEach(function (l) {
       if (partNumOf(l) !== part || l.any || (l.colour || '') === colour) return;
       var r = (counts && typeof counts[l.id] === 'number') ? Math.max(0, Math.min(l.qty, counts[l.id])) : l.qty;
       if (r <= 0) return;
-      if (!lot) {
+      if (!byColour[l.colour]) {
         var copy = {};
         for (var k in l) copy[k] = l[k];
         copy.setKey = key;
-        lot = copy;
+        byColour[l.colour] = { setKey: key, setName: meta.set_name || key, lot: copy, rem: 0, qtyTotal: 0, colour: l.colour, colours: [l.colour] };
       }
-      if (colours.indexOf(l.colour) < 0) colours.push(l.colour);
-      rem += r;
+      byColour[l.colour].rem += r; byColour[l.colour].qtyTotal += l.qty;
     });
-    if (rem <= 0 || !lot) return;
-    var prog = setFoundTotal(key);
-    out.push({ setKey: key, setName: meta.set_name || key, lot: lot, rem: rem, colours: colours, found: prog.found, total: prog.total });
+    Object.keys(byColour).forEach(function (c) { out.push(byColour[c]); });
   });
   return out;
 }
@@ -8305,7 +8301,7 @@ function assignKindaToSet(candidate, p, n) {
   var inv = getInventory(candidate.setKey);
   if (inv) inv.items.forEach(function (lot) {
     if (left <= 0) return;
-    if (partNumOf(lot) !== p.part || lot.any || (lot.colour || '') === p.colour) return;
+    if (partNumOf(lot) !== p.part || lot.any || (lot.colour || '') !== candidate.colour) return;
     var copy = {};
     for (var k in lot) copy[k] = lot[k];
     copy.setKey = candidate.setKey;
@@ -8373,16 +8369,30 @@ function assignScannedToSet(candidate, p, n) {
   if (p.listId) removeScannedPart(p.listId, p.part, p.colour, n);
   return n;
 }
+function unplaceKinda(setKey, colour, p) {
+  var inv = getInventory(setKey), done = 0;
+  if (inv) inv.items.forEach(function (lot) {
+    if (done || partNumOf(lot) !== p.part || lot.any || (lot.colour || '') !== colour) return;
+    var copy = {};
+    for (var k in lot) copy[k] = lot[k];
+    copy.setKey = setKey;
+    if (rawKindaOfLot(copy) > 0) { setRawKinda(copy, rawKindaOfLot(copy) - 1); done = 1; }
+  });
+  if (done && p.listId) addScannedPart(p.listId, p.part, p.name, p.colour);
+  return done;
+}
 function showScanAssign(p) {
   var m = ensureScanAssignModal();
   scanAssignPending = p;
-  // v3.77 — the popup stays open after Add: Joseph may split the
-  // scanned copies across several sets. pool = copies not yet placed;
-  // each Add draws it down and the list re-renders (scroll kept), so
-  // needs and steppers always show what is actually left. Back / X /
-  // Cancel close it; unplaced copies stay in the bulk list when
-  // scanning into one, and are simply unrecorded in Just scan.
+  // v3.78 — rows work like the main cards: [colour] [-] "n of m left"
+  // [+]. Minus places one scanned copy into that set right away
+  // (exact credit, or kinda placeholder); plus takes one back out.
+  // No Add button, no totals. pool = scanned copies not yet placed;
+  // placed[key] = copies this popup put into that row, so plus only
+  // undoes this popup's placements. Back returns to the scanner,
+  // X closes the scanner too, back to the main screen.
   var pool = p.qty || 1;
+  var placed = {};
   function render(keepScroll) {
     var scroll = keepScroll ? scanAssignList.scrollTop : 0;
     var list = p.listId ? findBulkList(p.listId) : null;
@@ -8393,73 +8403,99 @@ function showScanAssign(p) {
       var bulkBtn = document.createElement('button');
       bulkBtn.type = 'button'; bulkBtn.className = 'hunt-choice assign-bulk';
       bulkBtn.textContent = pool > 0 ? 'Keep ' + pool + ' in bulk list' : 'All placed \u2014 back to scanning';
-      var bulkDetail = document.createElement('div');
-      bulkDetail.className = 'assign-detail';
-      bulkDetail.textContent = list.name + ' \u00b7 ' + bulkListPieces(list) + ' pieces';
-      bulkBtn.appendChild(bulkDetail);
       bulkBtn.addEventListener('click', function () { hideScanAssign(); resumeScanAfterAssign(); });
       scanAssignList.appendChild(bulkBtn);
     }
-    function assignRow(title, detailText, cap, cls, onAdd) {
+    function assignRow(key, title, colour, rem, qtyTotal, cls, placeExact, placeKinda, unplace) {
       var row = document.createElement('div');
       row.className = 'hunt-choice assign-row' + (cls ? ' ' + cls : '');
       var head = document.createElement('div');
       head.textContent = title;
       row.appendChild(head);
-      var detail = document.createElement('div');
-      detail.className = 'assign-detail';
-      detail.textContent = detailText;
-      row.appendChild(detail);
-      var max = Math.max(0, Math.min(pool, cap));
-      var n = max;
+      // Same setup as a home-screen card: colour, kinda button,
+      // minus, "n of m left", plus. Minus places one copy (exact on
+      // an exact row, kinda on a kinda row); the kinda button places
+      // one placeholder; plus takes the last placement back out.
       var ctl = document.createElement('div');
       ctl.className = 'assign-qty-row';
+      ctl.appendChild(el('span', 'assign-colour', colour));
+      var kindaBtn = el('button', 'kinda-btn assign-kinda-btn', '\u2248+');
+      kindaBtn.type = 'button';
+      kindaBtn.setAttribute('aria-label', 'Place one as kinda placeholder');
+      kindaBtn.disabled = pool <= 0 || rem <= 0;
+      kindaBtn.addEventListener('click', function () {
+        if (pool <= 0 || rem <= 0) return;
+        var credited = placeKinda() || 0;
+        if (credited > 0) { pool -= credited; (placed[key] = placed[key] || []).push('kinda'); render(true); }
+      });
       var minus = el('button', 'build-step-btn', '\u2212');
       minus.type = 'button';
-      minus.setAttribute('aria-label', 'One fewer for this set');
-      var qtyEl = el('span', 'assign-qty', n + ' of ' + pool);
+      minus.setAttribute('aria-label', 'Place one in this set');
+      minus.disabled = pool <= 0 || rem <= 0;
+      minus.addEventListener('click', function () {
+        if (pool <= 0 || rem <= 0) return;
+        var credited = placeExact() || 0;
+        if (credited > 0) { pool -= credited; (placed[key] = placed[key] || []).push('exact'); render(true); }
+      });
+      var qtyEl = el('span', 'assign-qty', rem + ' of ' + qtyTotal + ' left');
       var plus = el('button', 'build-step-btn', '+');
       plus.type = 'button';
-      plus.setAttribute('aria-label', 'One more for this set');
-      var add = el('button', 'btn btn-small assign-add', 'Add');
-      add.type = 'button';
-      function sync() {
-        qtyEl.textContent = n + ' of ' + pool;
-        minus.disabled = n <= 1;
-        plus.disabled = n >= max;
-        add.disabled = n <= 0;
-      }
-      minus.addEventListener('click', function () { if (n > 1) { n--; sync(); } });
-      plus.addEventListener('click', function () { if (n < max) { n++; sync(); } });
-      add.addEventListener('click', function () {
-        if (n <= 0) return;
-        var credited = onAdd(n) || 0;
-        pool = Math.max(0, pool - credited);
-        render(true);
+      plus.setAttribute('aria-label', 'Take one back out of this set');
+      plus.disabled = !(placed[key] && placed[key].length);
+      plus.addEventListener('click', function () {
+        if (!(placed[key] && placed[key].length)) return;
+        var kind = placed[key][placed[key].length - 1];
+        var back = unplace(kind) || 0;
+        if (back > 0) { pool += back; placed[key].pop(); render(true); }
       });
-      ctl.appendChild(minus); ctl.appendChild(qtyEl); ctl.appendChild(plus); ctl.appendChild(add);
+      ctl.appendChild(kindaBtn); ctl.appendChild(minus); ctl.appendChild(qtyEl); ctl.appendChild(plus);
       row.appendChild(ctl);
-      sync();
       return row;
     }
     var candidates = setsNeedingScannedPart(p.part, p.colour);
     candidates.forEach(function (c) {
       scanAssignList.appendChild(assignRow(
-        'Add to ' + c.setName + ' inventory',
-        'Needs ' + c.rem + ' \u00b7 ' + c.found + '/' + c.total + ' pieces found',
-        c.rem, '',
-        function (n) { return assignScannedToSet(c, p, n); }));
+        'exact|' + c.setKey, c.setName, p.colour, c.rem, c.qtyTotal, '',
+        function () { return assignScannedToSet(c, p, 1); },
+        function () { return assignKindaToSet({ setKey: c.setKey, colour: p.colour }, p, 1); },
+        function (kind) {
+          if (kind === 'kinda') return unplaceKinda(c.setKey, p.colour, p);
+          // Undo one exact credit: remaining back up, copy back to bulk.
+          if (!remainingBySet[c.setKey]) remainingBySet[c.setKey] = loadCounts(c.setKey);
+          var inv = getInventory(c.setKey), done = 0;
+          if (inv) inv.items.forEach(function (lot) {
+            if (done || partNumOf(lot) !== p.part) return;
+            if (!lot.any && (lot.colour || '') !== p.colour) return;
+            var copy = {};
+            for (var k in lot) copy[k] = lot[k];
+            copy.setKey = c.setKey;
+            if (remOf(copy) < copy.qty) { changeRemaining(copy, 1); done = 1; }
+          });
+          if (done && p.listId) addScannedPart(p.listId, p.part, p.name, p.colour);
+          return done;
+        }));
     });
     var kindaCandidates = setsKindaForScannedPart(p.part, p.colour);
     kindaCandidates.forEach(function (c) {
       scanAssignList.appendChild(assignRow(
-        '\u2248 Kinda for ' + c.setName,
-        'Needs this part in ' + c.colours.join(', ') + ' (' + c.rem + ' left) \u00b7 ' + c.found + '/' + c.total + ' pieces found',
-        c.rem, 'assign-kinda',
-        function (n) { return assignKindaToSet(c, p, n); }));
+        'kinda|' + c.setKey + '|' + c.colour, '\u2248 Kinda for ' + c.setName, c.colour, c.rem, c.qtyTotal, 'assign-kinda',
+        function () { return assignKindaToSet(c, p, 1); },
+        function () { return assignKindaToSet(c, p, 1); },
+        function (kind) {
+          var inv = getInventory(c.setKey), done = 0;
+          if (inv) inv.items.forEach(function (lot) {
+            if (done || partNumOf(lot) !== p.part || lot.any || (lot.colour || '') !== c.colour) return;
+            var copy = {};
+            for (var k in lot) copy[k] = lot[k];
+            copy.setKey = c.setKey;
+            if (rawKindaOfLot(copy) > 0) { setRawKinda(copy, rawKindaOfLot(copy) - 1); done = 1; }
+          });
+          if (done && p.listId) addScannedPart(p.listId, p.part, p.name, p.colour);
+          return done;
+        }));
     });
     var any = candidates.length + kindaCandidates.length;
-    scanAssignNote.textContent = pool === 0 ? 'All placed. Back or \u2715 to keep scanning.' :
+    scanAssignNote.textContent = pool === 0 ? 'All placed. Back to keep scanning, \u2715 for the main screen.' :
       (any ? '' : 'Not needed \u2014 no tracked set still needs this piece, exact or kinda.');
     scanAssignNote.hidden = pool > 0 && any > 0;
     scanAssignList.scrollTop = scroll;

@@ -795,3 +795,7 @@ img.black-photo { filter: url(#bf-black-gamma); }
 .assign-head h3 { flex: 1; text-align: center; margin: 0; }
 .assign-back, .assign-x { flex-shrink: 0; }
 .scan-assign-list { max-height: calc(100dvh - 240px); }
+
+.assign-colour { font-weight: 700; margin-right: auto; }
+
+.assign-kinda-btn { width: 44px; height: 40px; flex-shrink: 0; }
