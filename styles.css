@@ -772,3 +772,6 @@ input, select {
 
 /* v3.74: black parts' photos gamma-darkened to true black (see photoClassFor) */
 img.black-photo { filter: url(#bf-black-gamma); }
+
+/* v3.75: kinda rows in the scan popup read amber, like kinda everywhere */
+.hunt-choice.assign-kinda { border-color: #d97706; }

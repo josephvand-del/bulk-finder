@@ -1,4 +1,4 @@
-/* Bulk Finder v3.74 — multi-set LEGO bulk-hunt tracker.
+/* Bulk Finder v3.75 — multi-set LEGO bulk-hunt tracker.
  *
  * Single-page app, no framework. Static files on GitHub Pages.
  * Backend: Supabase (Postgres + Auth). The app is LOCAL-FIRST:
@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '3.74';
+var APP_VERSION = '3.75';
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -7584,6 +7584,17 @@ function ensureScanPicker() {
   box.appendChild(sub);
   scanPickerList = document.createElement('div');
   box.appendChild(scanPickerList);
+  // v3.75 — Just scan: no bulk list. The piece is identified, then a
+  // popup shows every tracked set it can go to (exact), every set it
+  // kinda works for (same part, other colour), or a not-needed note.
+  var justBtn = document.createElement('button');
+  justBtn.type = 'button'; justBtn.className = 'hunt-choice'; justBtn.textContent = 'Just scan';
+  var justDetail = document.createElement('span');
+  justDetail.className = 'hunt-need';
+  justDetail.textContent = 'check my sets';
+  justBtn.appendChild(justDetail);
+  justBtn.addEventListener('click', function () { hideScanPicker(); startScan(null); });
+  box.appendChild(justBtn);
   var newRow = document.createElement('div');
   newRow.className = 'scan-new-row';
   scanNewNameInput = document.createElement('input');
@@ -7753,13 +7764,14 @@ function ensureScanOverlay() {
 }
 
 async function startScan(listId) {
-  var list = findBulkList(listId);
-  if (!list) return;
+  var list = listId ? findBulkList(listId) : null;
+  if (listId && !list) return; // listId null = Just scan (v3.75)
   scanState.listId = listId;
   scanState.pending = null;
   var overlay = ensureScanOverlay();
   scanConfirmEl.hidden = true;
   scanControlsEl.hidden = false;
+  if (scanViewListBtn) scanViewListBtn.hidden = !listId;
   scanVideo.hidden = false;
   overlay.hidden = false;
   scanStatusEl.textContent = 'Point the camera at one piece and tap Scan piece.';
@@ -8010,16 +8022,16 @@ async function identifyPart(blob, photo) {
 // the chips around so a colour change re-renders their active state.
 function handleIdentified(listId, part, name, score, photo, box) {
   ensureScanOverlay();
-  var list = findBulkList(listId);
-  if (!list) return;
+  var list = listId ? findBulkList(listId) : null;
+  if (listId && !list) return;
   var options = scanColourOptions();
   var sampled = sampleScanColour(box, options);
   var colour = sampled ? sampled.colour
     : ((scanState.lastColour && options.indexOf(scanState.lastColour) >= 0)
       ? scanState.lastColour : 'Black');
   if (sampled) scanState.lastColour = colour;
-  var base = bulkListQty(list, part, colour);
-  addScannedPart(listId, part, name, colour);
+  var base = list ? bulkListQty(list, part, colour) : 0;
+  if (list) addScannedPart(listId, part, name, colour);
   scanState.pending = { listId: listId, part: part, name: name, colour: colour, qty: 1, base: base, sampledTop3: sampled ? sampled.top3 : null };
   scanPhotoEl.src = photo || '';
   scanPartNumEl.textContent = part;
@@ -8067,7 +8079,7 @@ function setScanQty(n) {
   if (!p) return;
   n = Math.max(1, n);
   p.qty = n;
-  setScannedQty(p.listId, p.part, p.colour, p.base + n);
+  if (p.listId) setScannedQty(p.listId, p.part, p.colour, p.base + n);
   syncScanQty();
   updateScanMeta();
 }
@@ -8079,6 +8091,10 @@ function syncScanQty() {
 }
 function updateScanMeta() {
   if (!scanState.pending) return;
+  if (!scanState.pending.listId) {
+    scanMetaEl.textContent = 'Just scan — Done checks which of your sets this piece can go to.';
+    return;
+  }
   var list = findBulkList(scanState.pending.listId);
   scanMetaEl.textContent = list
     ? 'Added to ' + list.name + ' — ' + bulkListPieces(list) + ' pieces in this list.'
@@ -8088,10 +8104,10 @@ function onScanColourChange(newColour) {
   var p = scanState.pending;
   if (!p || !newColour || newColour === p.colour) return;
   // Move this scan's copies (not the whole row) to the new colour.
-  setScannedQty(p.listId, p.part, p.colour, p.base);
-  var list = findBulkList(p.listId);
+  if (p.listId) setScannedQty(p.listId, p.part, p.colour, p.base);
+  var list = p.listId ? findBulkList(p.listId) : null;
   var baseNew = list ? bulkListQty(list, p.part, newColour) : 0;
-  for (var i = 0; i < p.qty; i++) addScannedPart(p.listId, p.part, p.name, newColour);
+  if (list) for (var i = 0; i < p.qty; i++) addScannedPart(p.listId, p.part, p.name, newColour);
   p.colour = newColour;
   p.base = baseNew;
   scanState.lastColour = newColour;
@@ -8108,7 +8124,8 @@ function confirmScanDone() {
   // Only ask where the piece goes when there is a choice: the bulk
   // list plus at least one tracked set that still needs this exact
   // part+colour. Otherwise it stays in the bulk list silently.
-  if (p && setsNeedingScannedPart(p.part, p.colour).length) { showScanAssign(p); return; }
+  if (p && (!p.listId || setsNeedingScannedPart(p.part, p.colour).length ||
+            setsKindaForScannedPart(p.part, p.colour).length)) { showScanAssign(p); return; }
   scanControlsEl.hidden = false;
   scanVideo.hidden = false;
   scanStatusEl.textContent = 'Point the camera at the next piece and tap Scan piece.';
@@ -8117,7 +8134,7 @@ function cancelScanPending() {
   var p = scanState.pending;
   // Take this scan's copies back out, leaving whatever was already
   // in the list (base) untouched.
-  if (p) setScannedQty(p.listId, p.part, p.colour, p.base);
+  if (p && p.listId) setScannedQty(p.listId, p.part, p.colour, p.base);
   scanState.pending = null;
   scanConfirmEl.hidden = true;
   scanControlsEl.hidden = false;
@@ -8233,6 +8250,60 @@ function setsNeedingScannedPart(part, colour) {
   });
   return out;
 }
+// v3.75 — sets this piece KINDA works for: the set still needs the
+// same part, but in a different colour (an any-colour lot is an exact
+// match, never kinda). One entry per set, with the colours it needs
+// the part in. A set that also needs it exact still appears here for
+// its other-colour lots.
+function setsKindaForScannedPart(part, colour) {
+  var out = [];
+  sets.forEach(function (meta) {
+    var key = meta.key || meta.set_num;
+    var inv = getInventory(key);
+    if (!inv) return;
+    var counts = LS.get(countsKey(meta.set_num), null);
+    var rem = 0, lot = null, colours = [];
+    inv.items.forEach(function (l) {
+      if (partNumOf(l) !== part || l.any || (l.colour || '') === colour) return;
+      var r = (counts && typeof counts[l.id] === 'number') ? Math.max(0, Math.min(l.qty, counts[l.id])) : l.qty;
+      if (r <= 0) return;
+      if (!lot) {
+        var copy = {};
+        for (var k in l) copy[k] = l[k];
+        copy.setKey = key;
+        lot = copy;
+      }
+      if (colours.indexOf(l.colour) < 0) colours.push(l.colour);
+      rem += r;
+    });
+    if (rem <= 0 || !lot) return;
+    var prog = setFoundTotal(key);
+    out.push({ setKey: key, setName: meta.set_name || key, lot: lot, rem: rem, colours: colours, found: prog.found, total: prog.total });
+  });
+  return out;
+}
+// Credit n placeholders to a set's other-colour lots of this part,
+// spilling across lots, never past what is still uncovered.
+function assignKindaToSet(candidate, p) {
+  if (!remainingBySet[candidate.setKey]) remainingBySet[candidate.setKey] = loadCounts(candidate.setKey);
+  var left = p.qty || 1, credited = 0;
+  var inv = getInventory(candidate.setKey);
+  if (inv) inv.items.forEach(function (lot) {
+    if (left <= 0) return;
+    if (partNumOf(lot) !== p.part || lot.any || (lot.colour || '') === p.colour) return;
+    var copy = {};
+    for (var k in lot) copy[k] = lot[k];
+    copy.setKey = candidate.setKey;
+    var room = remOf(copy) - effectiveKindaOfLot(copy);
+    if (room <= 0) return;
+    var d = Math.min(room, left);
+    setRawKinda(copy, Math.min(rawKindaOfLot(copy), remOf(copy)) + d);
+    left -= d; credited += d;
+  });
+  if (p.listId && credited > 0) removeScannedPart(p.listId, p.part, p.colour, credited);
+  hideScanAssign();
+  resumeScanAfterAssign();
+}
 // Credit n finds of this piece to a set, spilling across that
 // set's lots of the same part+colour when the first lot runs out
 // (a set can hold the same part in two lots). One changeRemaining
@@ -8285,40 +8356,56 @@ function assignScannedToSet(candidate, p) {
   // remainder of the scanned quantity stays in the bulk list.
   var n = Math.min(p.qty || 1, candidate.rem);
   applyFoundToN(candidate, n);
-  removeScannedPart(p.listId, p.part, p.colour, n);
+  if (p.listId) removeScannedPart(p.listId, p.part, p.colour, n);
   hideScanAssign();
   resumeScanAfterAssign();
 }
 function showScanAssign(p) {
   var m = ensureScanAssignModal();
   scanAssignPending = p;
-  var list = findBulkList(p.listId);
-  scanAssignSub.textContent = p.part + ' · ' + (p.name || 'Unknown part') + ' · ' + p.colour + ((p.qty || 1) > 1 ? ' ×' + p.qty : '');
+  var list = p.listId ? findBulkList(p.listId) : null;
+  scanAssignSub.textContent = p.part + ' \u00b7 ' + (p.name || 'Unknown part') + ' \u00b7 ' + p.colour + ((p.qty || 1) > 1 ? ' \u00d7' + p.qty : '');
   scanAssignList.innerHTML = '';
-  // Bulk list first, always — the piece is already there.
-  var bulkBtn = document.createElement('button');
-  bulkBtn.type = 'button'; bulkBtn.className = 'hunt-choice assign-bulk';
-  bulkBtn.textContent = 'Add to bulk list';
-  var bulkDetail = document.createElement('div');
-  bulkDetail.className = 'assign-detail';
-  bulkDetail.textContent = list ? list.name + ' · ' + bulkListPieces(list) + ' pieces' : 'Bulk list';
-  bulkBtn.appendChild(bulkDetail);
-  bulkBtn.addEventListener('click', function () { hideScanAssign(); resumeScanAfterAssign(); });
-  scanAssignList.appendChild(bulkBtn);
+  // Bulk list first when scanning into one — the piece is already there.
+  if (list) {
+    var bulkBtn = document.createElement('button');
+    bulkBtn.type = 'button'; bulkBtn.className = 'hunt-choice assign-bulk';
+    bulkBtn.textContent = 'Add to bulk list';
+    var bulkDetail = document.createElement('div');
+    bulkDetail.className = 'assign-detail';
+    bulkDetail.textContent = list.name + ' \u00b7 ' + bulkListPieces(list) + ' pieces';
+    bulkBtn.appendChild(bulkDetail);
+    bulkBtn.addEventListener('click', function () { hideScanAssign(); resumeScanAfterAssign(); });
+    scanAssignList.appendChild(bulkBtn);
+  }
   var candidates = setsNeedingScannedPart(p.part, p.colour);
   candidates.forEach(function (c) {
     var btn = document.createElement('button');
     btn.type = 'button'; btn.className = 'hunt-choice';
-    btn.textContent = c.setName;
+    btn.textContent = 'Add to ' + c.setName + ' inventory';
     var detail = document.createElement('div');
     detail.className = 'assign-detail';
-    detail.textContent = 'Needs ' + c.rem + ' · ' + c.found + '/' + c.total + ' pieces found';
+    detail.textContent = 'Needs ' + c.rem + ' \u00b7 ' + c.found + '/' + c.total + ' pieces found';
     btn.appendChild(detail);
     btn.addEventListener('click', function () { assignScannedToSet(c, p); });
     scanAssignList.appendChild(btn);
   });
-  scanAssignNote.textContent = candidates.length ? '' : 'No tracked set still needs this piece.';
-  scanAssignNote.hidden = candidates.length > 0;
+  var kindaCandidates = setsKindaForScannedPart(p.part, p.colour);
+  kindaCandidates.forEach(function (c) {
+    var btn = document.createElement('button');
+    btn.type = 'button'; btn.className = 'hunt-choice assign-kinda';
+    btn.textContent = '\u2248 Kinda for ' + c.setName;
+    var detail = document.createElement('div');
+    detail.className = 'assign-detail';
+    detail.textContent = 'Needs this part in ' + c.colours.join(', ') + ' (' + c.rem + ' left) \u00b7 ' + c.found + '/' + c.total + ' pieces found';
+    btn.appendChild(detail);
+    btn.addEventListener('click', function () { assignKindaToSet(c, p); });
+    scanAssignList.appendChild(btn);
+  });
+  var any = candidates.length + kindaCandidates.length;
+  scanAssignNote.textContent = any ? '' :
+    'Not needed \u2014 no tracked set still needs this piece, exact or kinda.';
+  scanAssignNote.hidden = any > 0;
   m.hidden = false;
 }
 
