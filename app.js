@@ -1,4 +1,4 @@
-/* Bulk Finder v3.76 — multi-set LEGO bulk-hunt tracker.
+/* Bulk Finder v3.77 — multi-set LEGO bulk-hunt tracker.
  *
  * Single-page app, no framework. Static files on GitHub Pages.
  * Backend: Supabase (Postgres + Auth). The app is LOCAL-FIRST:
@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '3.76';
+var APP_VERSION = '3.77';
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -8165,9 +8165,22 @@ function ensureScanAssignModal() {
   overlay.hidden = true;
   var box = document.createElement('div');
   box.className = 'confirm-box';
+  var headRow = document.createElement('div');
+  headRow.className = 'assign-head';
+  var backBtn = document.createElement('button');
+  backBtn.type = 'button'; backBtn.className = 'btn btn-quiet assign-back'; backBtn.textContent = '\u2190 Back';
+  backBtn.setAttribute('aria-label', 'Back to scanning');
+  backBtn.addEventListener('click', closeScanAssign);
+  headRow.appendChild(backBtn);
   var title = document.createElement('h3');
   title.textContent = 'Where should this piece go?';
-  box.appendChild(title);
+  headRow.appendChild(title);
+  var xBtn = document.createElement('button');
+  xBtn.type = 'button'; xBtn.className = 'btn btn-quiet assign-x'; xBtn.textContent = '\u2715';
+  xBtn.setAttribute('aria-label', 'Close');
+  xBtn.addEventListener('click', closeScanAssign);
+  headRow.appendChild(xBtn);
+  box.appendChild(headRow);
   scanAssignSub = document.createElement('p');
   box.appendChild(scanAssignSub);
   scanAssignList = document.createElement('div');
@@ -8303,8 +8316,7 @@ function assignKindaToSet(candidate, p, n) {
     left -= d; credited += d;
   });
   if (p.listId && credited > 0) removeScannedPart(p.listId, p.part, p.colour, credited);
-  hideScanAssign();
-  resumeScanAfterAssign();
+  return credited;
 }
 // Credit n finds of this piece to a set, spilling across that
 // set's lots of the same part+colour when the first lot runs out
@@ -8359,86 +8371,100 @@ function assignScannedToSet(candidate, p, n) {
   n = Math.min(Math.max(1, n || p.qty || 1), p.qty || 1, candidate.rem);
   applyFoundToN(candidate, n);
   if (p.listId) removeScannedPart(p.listId, p.part, p.colour, n);
-  hideScanAssign();
-  resumeScanAfterAssign();
+  return n;
 }
 function showScanAssign(p) {
   var m = ensureScanAssignModal();
   scanAssignPending = p;
-  var list = p.listId ? findBulkList(p.listId) : null;
-  scanAssignSub.textContent = p.part + ' \u00b7 ' + (p.name || 'Unknown part') + ' \u00b7 ' + p.colour + ((p.qty || 1) > 1 ? ' \u00d7' + p.qty : '');
-  scanAssignList.innerHTML = '';
-  // Bulk list first when scanning into one — the piece is already there.
-  if (list) {
-    var bulkBtn = document.createElement('button');
-    bulkBtn.type = 'button'; bulkBtn.className = 'hunt-choice assign-bulk';
-    bulkBtn.textContent = 'Add to bulk list';
-    var bulkDetail = document.createElement('div');
-    bulkDetail.className = 'assign-detail';
-    bulkDetail.textContent = list.name + ' \u00b7 ' + bulkListPieces(list) + ' pieces';
-    bulkBtn.appendChild(bulkDetail);
-    bulkBtn.addEventListener('click', function () { hideScanAssign(); resumeScanAfterAssign(); });
-    scanAssignList.appendChild(bulkBtn);
-  }
-  // v3.76 — each set row carries its own quantity stepper: how many
-  // of the scanned copies go to THIS set (1 of 4 ... 4 of 4), capped
-  // at the set's need, then the Add button commits that many.
-  function assignRow(title, detailText, cap, cls, onAdd) {
-    var row = document.createElement('div');
-    row.className = 'hunt-choice assign-row' + (cls ? ' ' + cls : '');
-    var head = document.createElement('div');
-    head.textContent = title;
-    row.appendChild(head);
-    var detail = document.createElement('div');
-    detail.className = 'assign-detail';
-    detail.textContent = detailText;
-    row.appendChild(detail);
-    var max = Math.max(1, Math.min(p.qty || 1, cap));
-    var n = max;
-    var ctl = document.createElement('div');
-    ctl.className = 'assign-qty-row';
-    var minus = el('button', 'build-step-btn', '\u2212');
-    minus.type = 'button';
-    minus.setAttribute('aria-label', 'One fewer for this set');
-    var qtyEl = el('span', 'assign-qty', n + ' of ' + (p.qty || 1));
-    var plus = el('button', 'build-step-btn', '+');
-    plus.type = 'button';
-    plus.setAttribute('aria-label', 'One more for this set');
-    function sync() {
-      qtyEl.textContent = n + ' of ' + (p.qty || 1);
-      minus.disabled = n <= 1;
-      plus.disabled = n >= max;
+  // v3.77 — the popup stays open after Add: Joseph may split the
+  // scanned copies across several sets. pool = copies not yet placed;
+  // each Add draws it down and the list re-renders (scroll kept), so
+  // needs and steppers always show what is actually left. Back / X /
+  // Cancel close it; unplaced copies stay in the bulk list when
+  // scanning into one, and are simply unrecorded in Just scan.
+  var pool = p.qty || 1;
+  function render(keepScroll) {
+    var scroll = keepScroll ? scanAssignList.scrollTop : 0;
+    var list = p.listId ? findBulkList(p.listId) : null;
+    scanAssignSub.textContent = p.part + ' \u00b7 ' + (p.name || 'Unknown part') + ' \u00b7 ' + p.colour +
+      ' \u00b7 ' + pool + ' of ' + (p.qty || 1) + ' left to place';
+    scanAssignList.innerHTML = '';
+    if (list) {
+      var bulkBtn = document.createElement('button');
+      bulkBtn.type = 'button'; bulkBtn.className = 'hunt-choice assign-bulk';
+      bulkBtn.textContent = pool > 0 ? 'Keep ' + pool + ' in bulk list' : 'All placed \u2014 back to scanning';
+      var bulkDetail = document.createElement('div');
+      bulkDetail.className = 'assign-detail';
+      bulkDetail.textContent = list.name + ' \u00b7 ' + bulkListPieces(list) + ' pieces';
+      bulkBtn.appendChild(bulkDetail);
+      bulkBtn.addEventListener('click', function () { hideScanAssign(); resumeScanAfterAssign(); });
+      scanAssignList.appendChild(bulkBtn);
     }
-    minus.addEventListener('click', function () { if (n > 1) { n--; sync(); } });
-    plus.addEventListener('click', function () { if (n < max) { n++; sync(); } });
-    var add = el('button', 'btn btn-small assign-add', 'Add');
-    add.type = 'button';
-    add.addEventListener('click', function () { onAdd(n); });
-    ctl.appendChild(minus); ctl.appendChild(qtyEl); ctl.appendChild(plus); ctl.appendChild(add);
-    row.appendChild(ctl);
-    sync();
-    return row;
+    function assignRow(title, detailText, cap, cls, onAdd) {
+      var row = document.createElement('div');
+      row.className = 'hunt-choice assign-row' + (cls ? ' ' + cls : '');
+      var head = document.createElement('div');
+      head.textContent = title;
+      row.appendChild(head);
+      var detail = document.createElement('div');
+      detail.className = 'assign-detail';
+      detail.textContent = detailText;
+      row.appendChild(detail);
+      var max = Math.max(0, Math.min(pool, cap));
+      var n = max;
+      var ctl = document.createElement('div');
+      ctl.className = 'assign-qty-row';
+      var minus = el('button', 'build-step-btn', '\u2212');
+      minus.type = 'button';
+      minus.setAttribute('aria-label', 'One fewer for this set');
+      var qtyEl = el('span', 'assign-qty', n + ' of ' + pool);
+      var plus = el('button', 'build-step-btn', '+');
+      plus.type = 'button';
+      plus.setAttribute('aria-label', 'One more for this set');
+      var add = el('button', 'btn btn-small assign-add', 'Add');
+      add.type = 'button';
+      function sync() {
+        qtyEl.textContent = n + ' of ' + pool;
+        minus.disabled = n <= 1;
+        plus.disabled = n >= max;
+        add.disabled = n <= 0;
+      }
+      minus.addEventListener('click', function () { if (n > 1) { n--; sync(); } });
+      plus.addEventListener('click', function () { if (n < max) { n++; sync(); } });
+      add.addEventListener('click', function () {
+        if (n <= 0) return;
+        var credited = onAdd(n) || 0;
+        pool = Math.max(0, pool - credited);
+        render(true);
+      });
+      ctl.appendChild(minus); ctl.appendChild(qtyEl); ctl.appendChild(plus); ctl.appendChild(add);
+      row.appendChild(ctl);
+      sync();
+      return row;
+    }
+    var candidates = setsNeedingScannedPart(p.part, p.colour);
+    candidates.forEach(function (c) {
+      scanAssignList.appendChild(assignRow(
+        'Add to ' + c.setName + ' inventory',
+        'Needs ' + c.rem + ' \u00b7 ' + c.found + '/' + c.total + ' pieces found',
+        c.rem, '',
+        function (n) { return assignScannedToSet(c, p, n); }));
+    });
+    var kindaCandidates = setsKindaForScannedPart(p.part, p.colour);
+    kindaCandidates.forEach(function (c) {
+      scanAssignList.appendChild(assignRow(
+        '\u2248 Kinda for ' + c.setName,
+        'Needs this part in ' + c.colours.join(', ') + ' (' + c.rem + ' left) \u00b7 ' + c.found + '/' + c.total + ' pieces found',
+        c.rem, 'assign-kinda',
+        function (n) { return assignKindaToSet(c, p, n); }));
+    });
+    var any = candidates.length + kindaCandidates.length;
+    scanAssignNote.textContent = pool === 0 ? 'All placed. Back or \u2715 to keep scanning.' :
+      (any ? '' : 'Not needed \u2014 no tracked set still needs this piece, exact or kinda.');
+    scanAssignNote.hidden = pool > 0 && any > 0;
+    scanAssignList.scrollTop = scroll;
   }
-  var candidates = setsNeedingScannedPart(p.part, p.colour);
-  candidates.forEach(function (c) {
-    scanAssignList.appendChild(assignRow(
-      'Add to ' + c.setName + ' inventory',
-      'Needs ' + c.rem + ' \u00b7 ' + c.found + '/' + c.total + ' pieces found',
-      c.rem, '',
-      function (n) { assignScannedToSet(c, p, n); }));
-  });
-  var kindaCandidates = setsKindaForScannedPart(p.part, p.colour);
-  kindaCandidates.forEach(function (c) {
-    scanAssignList.appendChild(assignRow(
-      '\u2248 Kinda for ' + c.setName,
-      'Needs this part in ' + c.colours.join(', ') + ' (' + c.rem + ' left) \u00b7 ' + c.found + '/' + c.total + ' pieces found',
-      c.rem, 'assign-kinda',
-      function (n) { assignKindaToSet(c, p, n); }));
-  });
-  var any = candidates.length + kindaCandidates.length;
-  scanAssignNote.textContent = any ? '' :
-    'Not needed \u2014 no tracked set still needs this piece, exact or kinda.';
-  scanAssignNote.hidden = any > 0;
+  render(false);
   m.hidden = false;
 }
 

@@ -789,3 +789,9 @@ img.black-photo { filter: url(#bf-black-gamma); }
 .assign-qty-row { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
 .assign-qty { font-weight: 700; min-width: 52px; text-align: center; }
 .assign-qty-row .assign-add { margin-left: auto; }
+
+/* v3.77: assign popup header (Back left, X right) + hard scroll cap */
+.assign-head { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.assign-head h3 { flex: 1; text-align: center; margin: 0; }
+.assign-back, .assign-x { flex-shrink: 0; }
+.scan-assign-list { max-height: calc(100dvh - 240px); }
