@@ -1,4 +1,4 @@
-/* Bulk Finder v3.78 — multi-set LEGO bulk-hunt tracker.
+/* Bulk Finder v3.79 — multi-set LEGO bulk-hunt tracker.
  *
  * Single-page app, no framework. Static files on GitHub Pages.
  * Backend: Supabase (Postgres + Auth). The app is LOCAL-FIRST:
@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '3.78';
+var APP_VERSION = '3.79';
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -8289,7 +8289,17 @@ function setsKindaForScannedPart(part, colour) {
       }
       byColour[l.colour].rem += r; byColour[l.colour].qtyTotal += l.qty;
     });
-    Object.keys(byColour).forEach(function (c) { out.push(byColour[c]); });
+    Object.keys(byColour).forEach(function (c) {
+      var g = byColour[c], kindaSum = 0;
+      inv.items.forEach(function (l) {
+        if (partNumOf(l) !== part || l.any || (l.colour || '') !== c) return;
+        var copy = {};
+        for (var k in l) copy[k] = l[k];
+        copy.setKey = key;
+        kindaSum += rawKindaOfLot(copy);
+      });
+      if (g.rem - kindaSum > 0) out.push(g);
+    });
   });
   return out;
 }
@@ -8448,7 +8458,7 @@ function showScanAssign(p) {
         var back = unplace(kind) || 0;
         if (back > 0) { pool += back; placed[key].pop(); render(true); }
       });
-      ctl.appendChild(kindaBtn); ctl.appendChild(minus); ctl.appendChild(qtyEl); ctl.appendChild(plus);
+      ctl.appendChild(minus); ctl.appendChild(qtyEl); ctl.appendChild(plus); ctl.appendChild(kindaBtn);
       row.appendChild(ctl);
       return row;
     }

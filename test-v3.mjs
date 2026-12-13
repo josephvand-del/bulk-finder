@@ -2417,11 +2417,11 @@ async function main() {
   const assignRow10294 = assignRows.find((b) => b.children[0].textContent === "Test Ship");
   const assignRow10305 = assignRows.find((b) => b.children[0].textContent === "Test Set 2");
   const assignRowTest2 = assignRows.find((b) => b.children[0].textContent === "test-2");
-  check("assign: 8961-1 row shows its need and progress", assignRow8961.children[1].children[3].textContent, "6 of 16 left");
-  check("assign: 10294-1 row shows its need and progress", assignRow10294.children[1].children[3].textContent, "6 of 6 left");
-  check("assign: 10305-1 row shows its need and progress", assignRow10305.children[1].children[3].textContent, "3 of 3 left");
-  check("assign: test-2 row shows its need and progress", assignRowTest2.children[1].children[3].textContent, "2 of 2 left");
-  assignRow8961.children[1].children[2].listeners.click[0]();
+  check("assign: 8961-1 row shows its need and progress", assignRow8961.children[1].children[2].textContent, "6 of 16 left");
+  check("assign: 10294-1 row shows its need and progress", assignRow10294.children[1].children[2].textContent, "6 of 6 left");
+  check("assign: 10305-1 row shows its need and progress", assignRow10305.children[1].children[2].textContent, "3 of 3 left");
+  check("assign: test-2 row shows its need and progress", assignRowTest2.children[1].children[2].textContent, "2 of 2 left");
+  assignRow8961.children[1].children[1].listeners.click[0]();
   check("assign: tapping 8961-1 credits the piece there", JSON.parse(sandbox.localStorage.getItem("bf:counts:8961-1"))["300126-3001-Black"], 5);
   check("assign: piece leaves the bulk list", sandbox.findBulkList(assignList.id).parts, []);
   check("assign77: popup stays open after assigning", sandbox.scanAssignModal.hidden, false);
@@ -2736,9 +2736,9 @@ async function main() {
   sandbox.scanDoneBtn.listeners.click[0]();
   check("qty-assign: popup opens", sandbox.scanAssignModal.hidden, false);
   const assignQtyRow = sandbox.scanAssignList.children.slice(1).find((b) => b.children[0].textContent === "Test Set 2");
-  check("qty-assign: Test Set 2 row shows its need of 2", assignQtyRow.children[1].children[3].textContent, "2 of 3 left");
-  assignQtyRow.children[1].children[2].listeners.click[0]();
-  sandbox.scanAssignList.children.slice(1).find((b) => b.children[0].textContent === "Test Set 2").children[1].children[2].listeners.click[0]();
+  check("qty-assign: Test Set 2 row shows its need of 2", assignQtyRow.children[1].children[2].textContent, "2 of 3 left");
+  assignQtyRow.children[1].children[1].listeners.click[0]();
+  sandbox.scanAssignList.children.slice(1).find((b) => b.children[0].textContent === "Test Set 2").children[1].children[1].listeners.click[0]();
   check("qty-assign: set credited up to its need of 2", JSON.parse(sandbox.localStorage.getItem("bf:counts:10305-1"))["300126-3001-Black"], 0);
   check("qty-assign: remainder 1 stays in the bulk list", sandbox.findBulkList(assignQtyList.id).parts, [{ part: "3001", name: "Brick 2 x 4", colour: "Black", qty: 1, kinda: 0, img: "https://img.bricklink.com/ItemImage/PN/11/3001.png" }]);
   check("qty-assign77: popup stays open, pool drawn down", sandbox.scanAssignModal.hidden, false);
@@ -3460,7 +3460,7 @@ async function main() {
   // v3.50: the sidebar footer shows the app version under Change
   // password, reading the same constant the header carries.
   check("version49: footer shows the app version", $("appVersion").textContent, "v" + sandbox.APP_VERSION);
-  check("version78: app version is 3.78", sandbox.APP_VERSION, "3.78");
+  check("version79: app version is 3.79", sandbox.APP_VERSION, "3.79");
   // Escape closes it the same way as X: back() first, hidden on popstate.
   const escBacksBefore = hist37.filter((c) => c[0] === "back").length;
   sandbox.document.listeners.keydown[0]({ key: "Escape" });
@@ -4997,7 +4997,7 @@ async function main() {
     const exact75 = sandbox.scanAssignList.children.find((b) => b.children[0].textContent === "Crystal Sweeper");
     check("just75: exact set row offered", !!exact75, true);
     const before75 = JSON.parse(sandbox.localStorage.getItem("bf:counts:8961-1"))["300126-3001-Black"];
-    exact75.children[1].children[2].listeners.click[0]();
+    exact75.children[1].children[1].listeners.click[0]();
     check("just75: credited to set inventory",
       JSON.parse(sandbox.localStorage.getItem("bf:counts:8961-1"))["300126-3001-Black"], before75 - 1);
     // Kinda: red 3001, Crystal Sweeper needs black.
@@ -5007,7 +5007,7 @@ async function main() {
     sandbox.scanDoneBtn.listeners.click[0]();
     const kinda75 = sandbox.scanAssignList.children.find((b) => b.children[0] && b.children[0].textContent.startsWith("≈ Kinda for Crystal Sweeper"));
     check("just75: kinda row offered", !!kinda75, true);
-    kinda75.children[1].children[2].listeners.click[0]();
+    kinda75.children[1].children[1].listeners.click[0]();
     check("just75: kinda credited", sandbox.rawKindaOfLot({ setKey: "8961-1", id: "300126-3001-Black", qty: 16 }) >= 1, true);
     sandbox.kindaBySet["8961-1"] = {}; sandbox.saveKinda("8961-1");
     // Not needed anywhere.
@@ -5037,16 +5037,16 @@ async function main() {
     const find78 = () => sandbox.scanAssignList.children.find((b) => b.children[0] && b.children[0].textContent === "Crystal Sweeper");
     let row78 = find78();
     check("row78: colour left of count", row78.children[1].children[0].textContent, "Black");
-    const leftBefore78 = parseInt(row78.children[1].children[3].textContent, 10);
+    const leftBefore78 = parseInt(row78.children[1].children[2].textContent, 10);
     const before78 = JSON.parse(sandbox.localStorage.getItem("bf:counts:8961-1"))["300126-3001-Black"];
-    row78.children[1].children[2].listeners.click[0](); // minus: place 1
+    row78.children[1].children[1].listeners.click[0](); // minus: place 1
     row78 = find78();
     check("row78: minus places one, left drops",
-      parseInt(row78.children[1].children[3].textContent, 10), leftBefore78 - 1);
+      parseInt(row78.children[1].children[2].textContent, 10), leftBefore78 - 1);
     check("row78: credited", JSON.parse(sandbox.localStorage.getItem("bf:counts:8961-1"))["300126-3001-Black"], before78 - 1);
     check("row78: popup stays open", sandbox.scanAssignModal.hidden, false);
     check("row78: pool 3 of 4", sandbox.scanAssignSub.textContent.includes("3 of 4 left to place"), true);
-    row78.children[1].children[4].listeners.click[0](); // plus: undo
+    row78.children[1].children[3].listeners.click[0](); // plus: undo
     check("row78: plus undoes", JSON.parse(sandbox.localStorage.getItem("bf:counts:8961-1"))["300126-3001-Black"], before78);
     check("row78: pool back to 4", sandbox.scanAssignSub.textContent.includes("4 of 4 left to place"), true);
     head78.children[0].listeners.click[0](); // Back -> scanner
