@@ -1,4 +1,4 @@
-/* Bulk Finder v3.81 — multi-set LEGO bulk-hunt tracker.
+/* Bulk Finder v3.82 — multi-set LEGO bulk-hunt tracker.
  *
  * Single-page app, no framework. Static files on GitHub Pages.
  * Backend: Supabase (Postgres + Auth). The app is LOCAL-FIRST:
@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '3.81';
+var APP_VERSION = '3.82';
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -8263,7 +8263,7 @@ function setsNeedingScannedPart(part, colour) {
       rem += r; tot += l.qty;
     });
     if (rem <= 0 || !lot) return;
-    out.push({ setKey: key, setName: meta.set_name || key, lot: lot, rem: rem, qtyTotal: tot });
+    out.push({ setKey: key, setName: (isCustomBuild(meta) ? '\u00a9 ' : '') + (meta.set_name || key), lot: lot, rem: rem, qtyTotal: tot });
   });
   return out;
 }
@@ -8289,7 +8289,7 @@ function setsKindaForScannedPart(part, colour) {
         var copy = {};
         for (var k in l) copy[k] = l[k];
         copy.setKey = key;
-        byColour[lc] = { setKey: key, setName: meta.set_name || key, lot: copy, rem: 0, qtyTotal: 0, colour: lc, colours: [lc] };
+        byColour[lc] = { setKey: key, setName: (isCustomBuild(meta) ? '\u00a9 ' : '') + (meta.set_name || key), lot: copy, rem: 0, qtyTotal: 0, colour: lc, colours: [lc] };
       }
       byColour[lc].rem += r; byColour[lc].qtyTotal += l.qty;
     });
