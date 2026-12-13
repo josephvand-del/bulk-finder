@@ -769,3 +769,6 @@ input, select {
   margin: 20px 0 4px;
   background: #b26a00;
 }
+
+/* v3.74: black parts' photos gamma-darkened to true black (see photoClassFor) */
+img.black-photo { filter: url(#bf-black-gamma); }

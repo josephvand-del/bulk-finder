@@ -1,4 +1,4 @@
-/* Bulk Finder v3.73 — multi-set LEGO bulk-hunt tracker.
+/* Bulk Finder v3.74 — multi-set LEGO bulk-hunt tracker.
  *
  * Single-page app, no framework. Static files on GitHub Pages.
  * Backend: Supabase (Postgres + Auth). The app is LOCAL-FIRST:
@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '3.73';
+var APP_VERSION = '3.74';
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -71,16 +71,13 @@ if (window.supabase && window.supabase.createClient) {
 }
 
 /* ---------- Colour families ----------
- * The colour filter folds transparent variants into their base colour.
- * Every lot shows its colour family on its card; lots that used to be
- * "any colour" show the colour pictured in the photo (the 3rd segment
- * of the lot id). */
-var TRANS_FAMILY = {
-  'Trans-Orange': 'Orange',
-  'Trans-Blue': 'Blue',
-  'Trans-Red': 'Red',
-  'Trans-Green': 'Lime Green'
-};
+ * v3.74 audit (Joseph, Dec 13): transparent variants used to fold into
+ * their base colour for BOTH the filter and the card label, so a
+ * Trans-Green lot read "Lime Green" under a translucent photo and a
+ * Trans-Orange lot read "Orange". The label now always says the lot's
+ * real colour and the filter groups by it too — Lime Green means lime
+ * green only. Lots that used to be "any colour" show the colour
+ * pictured in the photo (the 3rd segment of the lot id). */
 // Pictured colour (id segment, LEGO colour names) -> display colour.
 // v3.67 audit: this map had only 6 entries while the import transform
 // maps ~60 — an any-colour lot pictured Bright_Red formed a bogus
@@ -160,15 +157,22 @@ function effectiveColour(item) {
   return item.colour || '';
 }
 
-// The colour family a lot belongs to, for filtering and counting.
-function familyOf(item) {
-  var c = item.any ? picturedColour(item) : item.colour;
-  return TRANS_FAMILY[c] || c;
-}
+// The colour a lot groups under, for filtering and counting: its real
+// colour, no transparent folding (v3.74).
+function familyOf(item) { return effectiveColour(item); }
 
-/* The colour printed on the card: the lot's colour family — for lots that
+/* The colour printed on the card: the lot's real colour — for lots that
  * used to be "any colour", the colour pictured in the photo. */
-function displayColour(item) { return familyOf(item); }
+function displayColour(item) { return effectiveColour(item); }
+
+// v3.74 — LEGO's element photos of black parts are lit so brightly the
+// part reads dark grey next to a real Dark Grey lot (Joseph's Dec 13
+// screenshot: 3062b and 4589 labelled Black, pictured grey; measured
+// part-average grey 55 and 96 of 255). Black lots' photos get a gamma
+// filter (SVG #bf-black-gamma in index.html, exponent 1.8) that pulls
+// the part to true black while the white background stays white —
+// brightness/contrast filters grey the background box instead.
+function photoClassFor(colour) { return colour === 'Black' ? ' black-photo' : ''; }
 
 /* Piece type: the lot's raw category (Rebrickable, with Joseph's merges:
  * Tiles fold into Plates — "anything flat is a plate" — and every
@@ -4605,6 +4609,7 @@ function buildCard(item) {
   img.src = photoUrls[0] || '';
   img.alt = ''; // no part names anywhere, photos speak for themselves
   img.loading = 'lazy';
+  img.className = photoClassFor(effectiveColour(item)).trim();
   img.draggable = false; // v3.72: a hold must not become an image drag
   img.addEventListener('error', function () {
     photoIdx++;
@@ -5818,7 +5823,7 @@ function buildBulkRow(list, p) {
   var imgUrl = p.img || bulkPartImg(p.part, p.colour);
   if (imgUrl) {
     var img = document.createElement('img');
-    img.className = 'bulk-row-img';
+    img.className = 'bulk-row-img' + photoClassFor(p.colour);
     img.src = imgUrl;
     img.alt = '';
     img.addEventListener('error', function () { img.style.display = 'none'; });
@@ -6576,7 +6581,7 @@ function renderOptApplyRows() {
       var applyUrls = photoCandidates(r.lot);
       if (applyUrls.length) {
         var thumb = document.createElement('img');
-        thumb.className = 'opt-apply-thumb';
+        thumb.className = 'opt-apply-thumb' + photoClassFor(effectiveColour(r.lot));
         var applyIdx = 0;
         thumb.src = applyUrls[0];
         thumb.alt = '';

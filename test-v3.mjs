@@ -3455,7 +3455,7 @@ async function main() {
   // v3.50: the sidebar footer shows the app version under Change
   // password, reading the same constant the header carries.
   check("version49: footer shows the app version", $("appVersion").textContent, "v" + sandbox.APP_VERSION);
-  check("version73: app version is 3.73", sandbox.APP_VERSION, "3.73");
+  check("version74: app version is 3.74", sandbox.APP_VERSION, "3.74");
   // Escape closes it the same way as X: back() first, hidden on popstate.
   const escBacksBefore = hist37.filter((c) => c[0] === "back").length;
   sandbox.document.listeners.keydown[0]({ key: "Escape" });
@@ -4613,7 +4613,7 @@ async function main() {
     // Colour-filter audit (v3.67): pictured LEGO names map to the
     // display family, so any-colour lots match their colour filter.
     check("colour67: pictured Bright_Red is Red", sandbox.picturedColour({ id: "1-3001-Bright_Red" }), "Red");
-    check("colour67: pictured Transparent_Blue folds to Blue", sandbox.familyOf({ id: "1-3001-Transparent_Blue", colour: "", any: true }), "Blue");
+    check("colour74: pictured Transparent_Blue is Trans-Blue, no fold", sandbox.familyOf({ id: "1-3001-Transparent_Blue", colour: "", any: true }), "Trans-Blue");
     check("colour67: pictured Medium_Stone_Grey is Light Grey", sandbox.familyOf({ id: "1-3001-Medium_Stone_Grey", colour: "", any: true }), "Light Grey");
     check("colour67: pictured Brick_Yellow is Tan", sandbox.familyOf({ id: "1-3001-Brick_Yellow", colour: "", any: true }), "Tan");
     check("colour67: exact Trans-Brown stays own family", sandbox.familyOf({ id: "1-3001-Transparent_Brown", colour: "Trans-Brown", any: false }), "Trans-Brown");
@@ -4960,6 +4960,24 @@ async function main() {
     sandbox.kindaBySet["8961-1"] = {}; sandbox.saveKinda("8961-1");
     sandbox.LS.set("bf:bottom", []);
     sandbox.setSelected(["8961-1"]);
+  }
+
+  // --- v3.74 — photo/colour audit: trans lots label their real colour,
+  // black photos get the gamma class.
+  {
+    check("photo74: Trans-Green labels Trans-Green not Lime Green",
+      sandbox.displayColour({ id: "6514237-3062b-Transparent_Fluorescent_Green", colour: "Trans-Green", any: false }), "Trans-Green");
+    check("photo74: Trans-Orange labels Trans-Orange",
+      sandbox.displayColour({ id: "1-3001-Transparent_Bright_Orange", colour: "Trans-Orange", any: false }), "Trans-Orange");
+    check("photo74: Lime Green still labels Lime Green",
+      sandbox.displayColour({ id: "4212454-3062b-Bright_Yellowish_Green", colour: "Lime Green", any: false }), "Lime Green");
+    sandbox.colourFilter = "Lime Green"; sandbox.statusFilter = "all"; sandbox.typeFilter = "all";
+    check("photo74: Lime Green filter excludes Trans-Green lot",
+      sandbox.cardMatches({ id: "6514237-3062b-Transparent_Fluorescent_Green", colour: "Trans-Green", any: false, qty: 2, setKey: "7645-1", cat: "Small pieces" }), false);
+    sandbox.colourFilter = "all";
+    check("photo74: black lot photo darkened", sandbox.photoClassFor("Black"), " black-photo");
+    check("photo74: dark grey photo untouched", sandbox.photoClassFor("Dark Grey"), "");
+    check("photo74: light grey photo untouched", sandbox.photoClassFor("Light Grey"), "");
   }
 
   invokeHandler = null;
