@@ -1,4 +1,4 @@
-/* Bulk Finder v3.80 — multi-set LEGO bulk-hunt tracker.
+/* Bulk Finder v3.81 — multi-set LEGO bulk-hunt tracker.
  *
  * Single-page app, no framework. Static files on GitHub Pages.
  * Backend: Supabase (Postgres + Auth). The app is LOCAL-FIRST:
@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '3.80';
+var APP_VERSION = '3.81';
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -8293,6 +8293,7 @@ function setsKindaForScannedPart(part, colour) {
       }
       byColour[lc].rem += r; byColour[lc].qtyTotal += l.qty;
     });
+    var setHasCoveredLot = false;
     Object.keys(byColour).forEach(function (c) {
       var g = byColour[c], kindaSum = 0;
       inv.items.forEach(function (l) {
@@ -8302,7 +8303,16 @@ function setsKindaForScannedPart(part, colour) {
         copy.setKey = key;
         kindaSum += rawKindaOfLot(copy);
       });
-      if (g.rem - kindaSum > 0) out.push(g);
+      if (kindaSum >= g.rem && g.rem > 0) setHasCoveredLot = true;
+      // v3.81 — if any lot of this part in the set is already
+      // covered by placeholders, don't suggest kinda for that set
+      // at all; only an exact-colour scan should ask (Joseph:
+      // orange 62462 already placeholdered in Crystal Sweeper).
+      g.kindaSum = kindaSum;
+    });
+    Object.keys(byColour).forEach(function (c) {
+      var g = byColour[c];
+      if (g.rem - g.kindaSum > 0 && !setHasCoveredLot) out.push(g);
     });
   });
   return out;
