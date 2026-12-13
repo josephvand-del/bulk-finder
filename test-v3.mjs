@@ -2314,7 +2314,7 @@ async function main() {
   invokeHandler = async (name) => (name === "get-prices" ? { data: { ok: false, error: "no_api_key" }, error: null } : { data: null, error: { message: "no handler" } });
   sandbox.setSelected(["10294-1"]);
   await sleep(50);
-  check("price44: a bad key shows the setup message", $("setView").children.some((n) => n.className === "muted" && n.textContent.indexOf("BRICKOWL_API_KEY") >= 0), true);
+  check("price44: a bad key shows the setup message", $("setView").children.some((n) => n.className === "muted" && n.textContent.indexOf("API4BRICKS_API_KEY") >= 0), true);
   invokeHandler = prevInvoke44;
   sandbox.user = prevUser;
   sandbox.viewPriceState = {};
@@ -2813,14 +2813,14 @@ async function main() {
   invokeHandler = async (name) => (name === "get-prices" ? { data: { ok: false, error: "no_api_key" }, error: null } : { data: null, error: { message: "no handler" } });
   const priceNoKey = await sandbox.fetchSetPrices("10305-1", false);
   check("price: no-key returns the error, no total", [priceNoKey.error, priceNoKey.totalUsd], ["no_api_key", null]);
-  check("price: no-key message names the secret", sandbox.priceErrorText("no_api_key").includes("BRICKOWL_API_KEY"), true);
+  check("price: no-key message names the secret", sandbox.priceErrorText("no_api_key").includes("API4BRICKS_API_KEY"), true);
   // v3.62 — eBay fallback reasons map to eBay errors, not BrickOwl's.
   check("price62: eBay no-listing maps to its own code", sandbox.priceReasonCode({ "eBay has no listing for this part": 3 }), "ebay_no_listing");
   check("price62: eBay key rejection maps to its own code", sandbox.priceReasonCode({ "eBay error: eBay rejected the App ID": 2 }), "ebay_key");
   check("price62: eBay missing cert maps to its own code", sandbox.priceReasonCode({ "eBay App ID is set but the cert is missing — add EBAY_CERT_ID in the Supabase dashboard (Edge Functions > Secrets)": 2 }), "ebay_no_cert");
   check("price62: eBay busy maps to its own code", sandbox.priceReasonCode({ "eBay is busy — try again in a bit": 2 }), "ebay_busy");
   check("price62: eBay key message names both secrets", sandbox.priceErrorText("ebay_key").includes("EBAY_CERT_ID"), true);
-  check("price62: no-key message names the eBay option", sandbox.priceErrorText("no_api_key").includes("EBAY_APP_ID"), true);
+  check("price62: no-key message names the eBay option", sandbox.priceErrorText("no_api_key").includes("APISH_API_KEY"), true);
   check("price62: BrickOwl 403 still maps to the BrickOwl key", sandbox.priceReasonCode({ "BrickOwl error: BrickOwl answered 403 on /catalog/color_list": 2 }), "brickowl_key");
   // Blind mode prices by part alone: keys are design|any.
   invokeHandler = priceHandler;
@@ -3455,7 +3455,7 @@ async function main() {
   // v3.50: the sidebar footer shows the app version under Change
   // password, reading the same constant the header carries.
   check("version49: footer shows the app version", $("appVersion").textContent, "v" + sandbox.APP_VERSION);
-  check("version72: app version is 3.72", sandbox.APP_VERSION, "3.72");
+  check("version73: app version is 3.73", sandbox.APP_VERSION, "3.73");
   // Escape closes it the same way as X: back() first, hidden on popstate.
   const escBacksBefore = hist37.filter((c) => c[0] === "back").length;
   sandbox.document.listeners.keydown[0]({ key: "Escape" });

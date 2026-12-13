@@ -1,4 +1,4 @@
-/* Bulk Finder v3.72 — multi-set LEGO bulk-hunt tracker.
+/* Bulk Finder v3.73 — multi-set LEGO bulk-hunt tracker.
  *
  * Single-page app, no framework. Static files on GitHub Pages.
  * Backend: Supabase (Postgres + Auth). The app is LOCAL-FIRST:
@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '3.72';
+var APP_VERSION = '3.73';
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -6763,7 +6763,7 @@ async function invokeGetPrices(body) {
   return lastRes;
 }
 function priceErrorText(code) {
-  if (code === 'no_api_key') return 'Price mode isn\'t set up yet — add the BrickOwl key (BRICKOWL_API_KEY), or the eBay App ID + Cert ID (EBAY_APP_ID + EBAY_CERT_ID, free from developer.ebay.com), in the Supabase dashboard (Edge Functions > Secrets), then deploy the get-prices function.';
+  if (code === 'no_api_key') return 'Price mode isn\'t set up yet — add API4BRICKS_API_KEY (free, api4bricks.com) and/or APISH_API_KEY (free, api.sh), in the Supabase dashboard (Edge Functions > Secrets), then deploy the get-prices function.';
   if (code === 'unauthorized') return 'Log in first — pricing needs an account.';
   if (code === 'bad_request') return 'Something odd was sent for pricing — try again.';
   if (code === 'network') return 'Couldn\'t reach the price service — check your connection and try again.';
