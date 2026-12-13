@@ -1,4 +1,4 @@
-/* Bulk Finder v3.79 — multi-set LEGO bulk-hunt tracker.
+/* Bulk Finder v3.80 — multi-set LEGO bulk-hunt tracker.
  *
  * Single-page app, no framework. Static files on GitHub Pages.
  * Backend: Supabase (Postgres + Auth). The app is LOCAL-FIRST:
@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '3.79';
+var APP_VERSION = '3.80';
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -8246,9 +8246,12 @@ function setsNeedingScannedPart(part, colour) {
     var counts = LS.get(countsKey(meta.set_num), null);
     var rem = 0, tot = 0, lot = null;
     inv.items.forEach(function (l) {
-      // An any-colour lot takes a piece of any colour of the part.
+      // v3.80 — an any-colour lot's real need is its pictured
+      // colour (62462 in Crystal Sweeper is pictured Bright
+      // Orange): exact only when the scan matches that, otherwise
+      // it shows as a kinda row under the pictured colour.
       if (partNumOf(l) !== part) return;
-      if (!l.any && (l.colour || '') !== colour) return;
+      if (effectiveColour(l) !== colour) return;
       var r = (counts && typeof counts[l.id] === 'number') ? Math.max(0, Math.min(l.qty, counts[l.id])) : l.qty;
       if (r <= 0) return;
       if (!lot) {
@@ -8278,21 +8281,22 @@ function setsKindaForScannedPart(part, colour) {
     var counts = LS.get(countsKey(meta.set_num), null);
     var byColour = {};
     inv.items.forEach(function (l) {
-      if (partNumOf(l) !== part || l.any || (l.colour || '') === colour) return;
+      if (partNumOf(l) !== part || effectiveColour(l) === colour) return;
       var r = (counts && typeof counts[l.id] === 'number') ? Math.max(0, Math.min(l.qty, counts[l.id])) : l.qty;
       if (r <= 0) return;
-      if (!byColour[l.colour]) {
+      var lc = effectiveColour(l);
+      if (!byColour[lc]) {
         var copy = {};
         for (var k in l) copy[k] = l[k];
         copy.setKey = key;
-        byColour[l.colour] = { setKey: key, setName: meta.set_name || key, lot: copy, rem: 0, qtyTotal: 0, colour: l.colour, colours: [l.colour] };
+        byColour[lc] = { setKey: key, setName: meta.set_name || key, lot: copy, rem: 0, qtyTotal: 0, colour: lc, colours: [lc] };
       }
-      byColour[l.colour].rem += r; byColour[l.colour].qtyTotal += l.qty;
+      byColour[lc].rem += r; byColour[lc].qtyTotal += l.qty;
     });
     Object.keys(byColour).forEach(function (c) {
       var g = byColour[c], kindaSum = 0;
       inv.items.forEach(function (l) {
-        if (partNumOf(l) !== part || l.any || (l.colour || '') !== c) return;
+        if (partNumOf(l) !== part || effectiveColour(l) !== c) return;
         var copy = {};
         for (var k in l) copy[k] = l[k];
         copy.setKey = key;
@@ -8311,7 +8315,7 @@ function assignKindaToSet(candidate, p, n) {
   var inv = getInventory(candidate.setKey);
   if (inv) inv.items.forEach(function (lot) {
     if (left <= 0) return;
-    if (partNumOf(lot) !== p.part || lot.any || (lot.colour || '') !== candidate.colour) return;
+    if (partNumOf(lot) !== p.part || effectiveColour(lot) !== candidate.colour) return;
     var copy = {};
     for (var k in lot) copy[k] = lot[k];
     copy.setKey = candidate.setKey;
@@ -8382,7 +8386,7 @@ function assignScannedToSet(candidate, p, n) {
 function unplaceKinda(setKey, colour, p) {
   var inv = getInventory(setKey), done = 0;
   if (inv) inv.items.forEach(function (lot) {
-    if (done || partNumOf(lot) !== p.part || lot.any || (lot.colour || '') !== colour) return;
+    if (done || partNumOf(lot) !== p.part || effectiveColour(lot) !== colour) return;
     var copy = {};
     for (var k in lot) copy[k] = lot[k];
     copy.setKey = setKey;
@@ -8475,7 +8479,7 @@ function showScanAssign(p) {
           var inv = getInventory(c.setKey), done = 0;
           if (inv) inv.items.forEach(function (lot) {
             if (done || partNumOf(lot) !== p.part) return;
-            if (!lot.any && (lot.colour || '') !== p.colour) return;
+            if (effectiveColour(lot) !== p.colour) return;
             var copy = {};
             for (var k in lot) copy[k] = lot[k];
             copy.setKey = c.setKey;
