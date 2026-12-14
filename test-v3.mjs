@@ -725,8 +725,8 @@ async function main() {
   setPartsRows = [{ part_key: "300126-3001-Black", qty_remaining: 6 }];
   const upsertsBefore2 = dbCalls.filter((c) => c.table === "set_parts" && c.op === "upsert").length;
   await sandbox.ensureCloudSet(meta8961);
-  check("merge: synced device takes cloud", sandbox.remainingBySet["8961-1"]["300126-3001-Black"], 6);
-  check("merge: no push-back when cloud wins", dbCalls.filter((c) => c.table === "set_parts" && c.op === "upsert").length - upsertsBefore2, 0);
+  check("merge83: cloud adopt never erases local finds", sandbox.remainingBySet["8961-1"]["300126-3001-Black"], 0);
+  check("merge83: merged best-of-both pushed back up", dbCalls.filter((c) => c.table === "set_parts" && c.op === "upsert").length - upsertsBefore2, 1);
 
   // Log out is local-only: the other device stays signed in.
   await sandbox.doLogout();
@@ -3460,7 +3460,7 @@ async function main() {
   // v3.50: the sidebar footer shows the app version under Change
   // password, reading the same constant the header carries.
   check("version49: footer shows the app version", $("appVersion").textContent, "v" + sandbox.APP_VERSION);
-  check("version82: app version is 3.82", sandbox.APP_VERSION, "3.82");
+  check("version83: app version is 3.83", sandbox.APP_VERSION, "3.83");
   // Escape closes it the same way as X: back() first, hidden on popstate.
   const escBacksBefore = hist37.filter((c) => c[0] === "back").length;
   sandbox.document.listeners.keydown[0]({ key: "Escape" });

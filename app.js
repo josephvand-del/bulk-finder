@@ -1,4 +1,4 @@
-/* Bulk Finder v3.82 — multi-set LEGO bulk-hunt tracker.
+/* Bulk Finder v3.83 — multi-set LEGO bulk-hunt tracker.
  *
  * Single-page app, no framework. Static files on GitHub Pages.
  * Backend: Supabase (Postgres + Auth). The app is LOCAL-FIRST:
@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '3.82';
+var APP_VERSION = '3.83';
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -1125,7 +1125,7 @@ async function fetchCloudSets() {
   // supabase/migrations/20261210_store_isolation.sql), but the read
   // must never ask for another account's rows in the first place.
   var res = await sb.from('user_sets').select('*').eq('user_id', user.id).order('created_at', { ascending: true });
-  if (res.error) { console.warn('user_sets fetch failed', res.error); return []; }
+  if (res.error) { console.warn('user_sets fetch failed', res.error); return null; }
   return (res.data || []).map(function (r) {
     return {
       key: r.set_num, set_num: r.set_num, set_name: r.set_name,
@@ -1211,15 +1211,16 @@ async function ensureCloudSet(meta) {
       rows.forEach(function (r) {
         if (map.hasOwnProperty(r.part_key)) {
           var cloudRem = Math.max(0, r.qty_remaining);
-          map[r.part_key] = firstContact
-            ? Math.min(cloudRem, (typeof local[r.part_key] === 'number' ? local[r.part_key] : cloudRem))
-            : cloudRem;
+          // v3.83 data-loss guard: never let a cloud adopt raise
+          // remaining (erase finds made on this device while logged
+          // out / unsynced / pre-RLS). Best-of-both always.
+          map[r.part_key] = Math.min(cloudRem, (typeof local[r.part_key] === 'number' ? local[r.part_key] : cloudRem));
         }
       });
       remainingBySet[meta.set_num] = map;
       saveCounts(meta.set_num, map);
-      adoptCloudKinda(meta, rows, !firstContact);
-      if (firstContact) {
+      adoptCloudKinda(meta, rows, true);
+      if (true) {
         await uploadAllParts(userSetId, meta.set_num, map);
         var ids2 = cloudIds();
         ids2[meta.set_num] = userSetId;
@@ -1241,6 +1242,7 @@ async function ensureCloudSet(meta) {
 // the sidebar list becomes the cloud list (union with local).
 async function refreshSetsFromCloud() {
   var cloud = await fetchCloudSets();
+  if (cloud === null) return; // fetch failed (e.g. RLS): keep local untouched, never recreate sets
   // A deleted set's cloud row may still be out there (offline delete):
   // never let the pull resurrect it — the tombstone's retry wipes it.
   var tombs = deletedSets();
@@ -1352,7 +1354,10 @@ function adoptCloudKinda(meta, rows, queueDiffs) {
     if (!lot || pending[r.part_key]) return;
     var cloud = typeof r.kinda_qty === 'number' ? Math.max(0, Math.floor(r.kinda_qty)) : 0;
     var mine = local[r.part_key] || 0;
-    if (firstRead && mine > cloud) {
+    if (mine > cloud) {
+      // v3.83: local placeholders are never wiped by a lower cloud
+      // value (e.g. kinda_qty newly added defaulting to 0); push the
+      // difference up instead. firstRead no longer gates this.
       if (queueDiffs) {
         var copy = {}; for (var k in lot) copy[k] = lot[k]; copy.setKey = meta.set_num;
         enqueueKindaPartSync(meta, copy, mine - cloud);
@@ -1399,7 +1404,13 @@ async function pullRemoteCounts(meta) {
     inv.items.forEach(function (it) { map[it.id] = it.qty; });
     rows.forEach(function (r) {
       if (map.hasOwnProperty(r.part_key) && !pending[r.part_key]) {
-        map[r.part_key] = Math.max(0, r.qty_remaining);
+        // v3.83 data-loss guard: a pull never raises remaining above
+        // this device's value (stale/full cloud rows must not erase
+        // local finds). Tradeoff: an undo on another device does not
+        // propagate here until counts are corrected on this device.
+        var cloudRem2 = Math.max(0, r.qty_remaining);
+        map[r.part_key] = (typeof current[r.part_key] === 'number')
+          ? Math.min(cloudRem2, current[r.part_key]) : cloudRem2;
       }
     });
     // Pending lots keep their local (unsynced) value — never the cloud
@@ -1610,7 +1621,7 @@ async function fetchCloudBulkLists() {
   if (!sb || !user) return [];
   // Same ownership filter as fetchCloudSets: only this account's lists.
   var res = await sb.from('bulk_lists').select('*').eq('user_id', user.id).order('created_at', { ascending: true });
-  if (res.error) { console.warn('bulk_lists fetch failed', res.error); return []; }
+  if (res.error) { console.warn('bulk_lists fetch failed', res.error); return null; }
   return res.data || [];
 }
 async function createCloudBulkList(list) {
@@ -1712,7 +1723,7 @@ function adoptBulkItems(list, rows, pending) {
     if (mine && mine.name) p.name = mine.name;
     if (!hasKinda) p.kinda = mine ? (mine.kinda || 0) : 0;
     else if (pendingKinda[k] && mine) p.kinda = mine.kinda || 0;
-    else if (firstRead && mine && (mine.kinda || 0) > p.kinda) {
+    else if (mine && (mine.kinda || 0) > p.kinda) { // v3.83: never wipe local kinda
       enqueueBulkKindaSync(list, p.part, p.colour, (mine.kinda || 0) - p.kinda, p.qty);
       p.kinda = mine.kinda || 0;
     }
@@ -1777,6 +1788,7 @@ async function ensureCloudBulkList(list) {
 async function refreshBulkListsFromCloud() {
   if (!sb || !user) return;
   var cloud = await fetchCloudBulkLists();
+  if (cloud === null) return; // fetch failed: keep local untouched
   var tombs = deletedBulkLists();
   cloud = cloud.filter(function (s) { return !tombs[s.id]; });
   var ids = bulkCloudIds();
