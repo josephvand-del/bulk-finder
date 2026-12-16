@@ -3,7 +3,7 @@
 // fallback for when the phone is offline.
 // Scope: this file lives at /bulk-finder/sw.js, so it controls
 // /bulk-finder/ and nothing else.
-var CACHE = 'bulk-finder-v3-84';
+var CACHE = 'bulk-finder-v3-85';
 var APP_FILES = [
   './',
   'index.html',
@@ -50,7 +50,7 @@ self.addEventListener('fetch', function (event) {
     // response is cached only if it is a real 200, so an error page
     // can never poison the cache.
     event.respondWith(
-      fetch(req).then(function (res) {
+      fetch(req, { cache: 'no-cache' }).then(function (res) {
         if (res && res.ok) {
           var copy = res.clone();
           caches.open(CACHE).then(function (cache) { cache.put(req, copy); });

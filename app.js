@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '3.84';
+var APP_VERSION = '3.85';
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
