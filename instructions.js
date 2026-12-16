@@ -196,6 +196,19 @@ function showFallback(message) {
 }
 
 function open(setNum, setName) {
+  // v3.86 — reopening the same set: the pages were kept in memory on
+  // close, so just unhide. No blank reload, scroll exactly where left.
+  if (currentSet === setNum && slots.length) {
+    instrOpen = true;
+    currentName = setName || currentName;
+    $('instrViewer').hidden = false;
+    if (!instrHistoryPushed && window.history && history.pushState) {
+      history.pushState({ bfInstr: true }, '');
+      instrHistoryPushed = true;
+    }
+    updateStatus();
+    return;
+  }
   // v3.66: capture the saved spot BEFORE resetting scroll — the reset
   // fires a scroll event whose debounced save used to overwrite the
   // saved position with 0 before the async restore read it, so
@@ -294,17 +307,13 @@ function close(fromPop) {
   // The app's build list may have edited the set's counts while the
   // viewer was open — let it refresh the main view behind us.
   if (typeof window.__bfOnInstrClose === 'function') { try { window.__bfOnInstrClose(); } catch (e) {} }
-  generation++;
-  if (observer) { observer.disconnect(); observer = null; }
   if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
   if (statusTimer) { clearTimeout(statusTimer); statusTimer = null; }
   var viewer = $('instrViewer');
   if (viewer) viewer.hidden = true;
-  var pages = $('instrPages');
-  if (pages) pages.innerHTML = '';
-  slots = [];
-  booklets = [];
-  currentSet = null;
+  // v3.86 — keep pages/booklets/slots for this set in memory so
+  // reopening (Bricks -> 📄) is instant with no blank reload.
+  // Opening a different set clears and rebuilds as before.
 }
 
 window.addEventListener('pagehide', function () { if (instrOpen) savePosition(); });
