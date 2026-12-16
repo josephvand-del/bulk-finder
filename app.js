@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '3.83';
+var APP_VERSION = '3.84';
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -3451,6 +3451,7 @@ function viewItemForCard(item) {
 }
 
 function renderSetView() {
+  updateInstrBtn();
   if (bulkViewId) { renderBulkListView(); return; }
   var view = $('setView');
   if (viewObserver) { viewObserver.disconnect(); viewObserver = null; }
@@ -3496,6 +3497,22 @@ function renderSetView() {
   orderBtn.title = 'Download the parts still needed as a BrickLink XML wanted list for Rebrickable';
   orderBtn.addEventListener('click', function () { showOrderModal(); });
   view.appendChild(orderBtn);
+  updateInstrBtn();
+  var singleMeta = singleInstrSet();
+  if (singleMeta) {
+    var markAllBtn = el('button', 'btn btn-small order-btn', 'Mark all complete');
+    markAllBtn.type = 'button';
+    markAllBtn.addEventListener('click', function () {
+      showConfirm({
+        title: 'Mark everything complete?',
+        message: 'This marks every piece in ' + (singleMeta.set_name || singleMeta.set_num) + ' as found — any pieces on the need list will be cleared.',
+        confirmLabel: 'Mark all complete',
+        danger: false,
+        onConfirm: function () { markSetComplete(singleMeta.set_num); }
+      });
+    });
+    view.appendChild(markAllBtn);
+  }
 
   // v3.43 — no tiers: one flat list in the chosen sort order. Cards
   // carry no set tag in a combined view; the set a part came from is
@@ -4140,7 +4157,36 @@ function openInstructions(setNum, setName) {
   } else {
     return;
   }
-  openBuildPanel(setNum, setName || setNum);
+  ensureBricksBtn();
+}
+// v3.84 — 📄 in the header (right of the camera) replaces the
+// sidebar Instructions buttons. It shows only when exactly one
+// (non-custom) set is selected; tapping it reopens the instructions
+// at the saved scroll spot. Inside the viewer, "Bricks" replaces the
+// old Build list toggle: it exits to the main brick-selecting view
+// with every filter exactly as left.
+function singleInstrSet() {
+  if (selectedKeys.length !== 1) return null;
+  var meta = findSet(selectedKeys[0]);
+  if (!meta || isCustomBuild(meta)) return null;
+  return meta;
+}
+function updateInstrBtn() {
+  var b = $('instrBtn');
+  if (b) b.hidden = !singleInstrSet();
+}
+function ensureBricksBtn() {
+  var viewer = $('instrViewer');
+  if (!viewer || buildToggleBtn) { if (buildToggleBtn) buildToggleBtn.textContent = 'Bricks'; return; }
+  buildToggleBtn = document.createElement('button');
+  buildToggleBtn.type = 'button';
+  buildToggleBtn.className = 'instr-build-btn';
+  buildToggleBtn.textContent = 'Bricks';
+  buildToggleBtn.addEventListener('click', function () {
+    if (window.BulkFinderInstructions) window.BulkFinderInstructions.close();
+    renderSetView();
+  });
+  viewer.appendChild(buildToggleBtn);
 }
 
 /* ---------- Build list panel (v3.28) ----------
@@ -4251,18 +4297,6 @@ function renderBuildPanel() {
   if (!shown.length) {
     buildPanel.appendChild(el('p', 'build-no-match', 'No pieces match these filters.'));
   }
-  var markBtn = el('button', 'btn build-mark-all', 'Mark all complete');
-  markBtn.type = 'button';
-  markBtn.addEventListener('click', function () {
-    showConfirm({
-      title: 'Mark everything complete?',
-      message: 'This marks every piece in ' + buildSetName + ' as found — any pieces on the need list will be cleared.',
-      confirmLabel: 'Mark all complete',
-      danger: false,
-      onConfirm: function () { markSetComplete(buildSetNum); }
-    });
-  });
-  buildPanel.appendChild(markBtn);
   // Group by type, then colour, in first-seen order. Raw types here
   // (itemCat), not the folded display types — a rebuild list must keep
   // its structure even when every lot of a type is already complete.
@@ -4416,6 +4450,7 @@ function markSetComplete(setNum) {
   renderSets();
   renderProgress();
   renderBuildPanel();
+  renderSetView();
 }
 // The instructions viewer lives in its own module; it calls this hook
 // when it closes, so the main view behind it shows the build edits.
@@ -5386,17 +5421,6 @@ function buildSetRow(s, isCustom) {
   text.appendChild(nameDiv);
   text.appendChild(el('div', 'set-num', s.set_num));
   text.appendChild(el('div', 'set-progress', setPercent(s)));
-  if (!isCustom) {
-    // Small Instructions button in the middle of the row, between the
-    // stats and the thumbnail — opens the set's booklets in the viewer.
-    var instrBtn = el('button', 'instr-btn', 'Instructions');
-    instrBtn.type = 'button';
-    instrBtn.addEventListener('click', function (e) {
-      e.stopPropagation(); // don't also open the set
-      openInstructions(s.set_num, s.set_name);
-    });
-    text.appendChild(instrBtn);
-  }
   if (isCustom && !setImageUrl(s)) {
     // v3.55: manual retry for a custom build the auto-backfill
     // couldn't photograph (its first attempt already ran and found
@@ -8923,6 +8947,12 @@ function bindEvents() {
   $('appVersion').textContent = 'v' + APP_VERSION;
   $('soundToggleBtn').addEventListener('click', function () { setSoundOn(!soundOn); });
   $('scanBtn').addEventListener('click', openScanPicker);
+  var instrHeaderBtn = $('instrBtn');
+  if (instrHeaderBtn) instrHeaderBtn.addEventListener('click', function () {
+    var meta = singleInstrSet();
+    if (meta) openInstructions(meta.set_num, meta.set_name);
+  });
+  updateInstrBtn();
   // "Displayed" columns control (sidebar footer): - / + buttons and a
   // typeable number; always edits the setting for the device in hand.
   $('colsMinusBtn').addEventListener('click', function () { setCols(getCols(colsBand()) - 1); });

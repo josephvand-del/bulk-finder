@@ -1258,16 +1258,20 @@ async function main() {
   // tested against real Brickset HTML with Deno.
   sandbox.renderSets();
   const row8961b = $("setList").children.filter((li) => li.children[1].children[1].textContent === "8961-1")[0];
-  const instrBtn = row8961b.children[1].children.find((c) => c.className === "instr-btn");
-  check("instr: button on the row", !!instrBtn, true);
-  check("instr: button says Instructions", instrBtn.textContent, "Instructions");
+  check("instr: no button on the row (v3.84)", row8961b.children[1].children.some((c) => c.className === "instr-btn"), false);
+  sandbox.setSelected(["8961-1"]);
+  check("instr: single set resolves for header button", sandbox.singleInstrSet().set_num, "8961-1");
+  sandbox.setSelected(["8961-1", "10294-1"]);
+  check("instr: two sets hides header button", sandbox.singleInstrSet(), null);
+  sandbox.setSelected(["8961-1"]);
   let lastInstr = null;
   sandbox.BulkFinderInstructions = { open(s, n) { lastInstr = [s, n]; }, close() {} };
-  instrBtn.listeners.click[0]({ stopPropagation() {} });
+  sandbox.openInstructions("8961-1", "Crystal Sweeper");
   check("instr: tap opens the viewer for that set", lastInstr, ["8961-1", "Crystal Sweeper"]);
+  check("instr: viewer button says Bricks", sandbox.buildToggleBtn.textContent, "Bricks");
   sandbox.BulkFinderInstructions = undefined;
   sandbox.__bfPendingInstr = null;
-  instrBtn.listeners.click[0]({ stopPropagation() {} });
+  sandbox.openInstructions("8961-1", "Crystal Sweeper");
   check("instr: pending request carries the set", [sandbox.__bfPendingInstr.set, sandbox.__bfPendingInstr.name], ["8961-1", "Crystal Sweeper"]);
   check("instr: resume key is per set", sandbox.instrPosKey("8961-1"), "bf:instrPos:8961-1");
   check("instr: PDF goes through the proxy", sandbox.instrPdfUrl("https://www.lego.com/cdn/product-assets/product.bi.core.pdf/4549565.pdf"), "https://xwekulsnfarjibawqqih.supabase.co/functions/v1/get-instructions?pdf=" + encodeURIComponent("https://www.lego.com/cdn/product-assets/product.bi.core.pdf/4549565.pdf"));
@@ -1417,7 +1421,10 @@ async function main() {
   check("build: + raises the need", sandbox.remOf({ setKey: "8961-1", id: "300126-3001-Black", qty: 16 }), 1);
   check("build: tap marks the panel dirty", sandbox.buildDirty, true);
   check("build: total updates", panelText("build-panel-need"), ["Need 415 pieces"]);
-  const markBtn = () => [...sandbox.buildPanel.children].find((c) => c.className === "btn build-mark-all");
+  sandbox.renderSetView();
+  const markBtn = () => [...$("setView").children].find((c) => c.textContent === "Mark all complete");
+  check("build: mark-all sits in main view (v3.84)", !!markBtn(), true);
+  check("build: mark-all gone from panel", [...sandbox.buildPanel.children].some((c) => c.textContent === "Mark all complete"), false);
   markBtn().listeners.click[0]();
   check("build: mark-all asks first", [sandbox.confirmModal.hidden, sandbox.confirmTitleEl.textContent, sandbox.confirmYesEl.textContent], [false, "Mark everything complete?", "Mark all complete"]);
   sandbox.confirmModal.children[0].children[2].children[0].listeners.click[0](); // Cancel
@@ -3460,7 +3467,7 @@ async function main() {
   // v3.50: the sidebar footer shows the app version under Change
   // password, reading the same constant the header carries.
   check("version49: footer shows the app version", $("appVersion").textContent, "v" + sandbox.APP_VERSION);
-  check("version83: app version is 3.83", sandbox.APP_VERSION, "3.83");
+  check("version84: app version is 3.84", sandbox.APP_VERSION, "3.84");
   // Escape closes it the same way as X: back() first, hidden on popstate.
   const escBacksBefore = hist37.filter((c) => c[0] === "back").length;
   sandbox.document.listeners.keydown[0]({ key: "Escape" });
