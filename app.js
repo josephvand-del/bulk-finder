@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '3.86';
+var APP_VERSION = '3.87';
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -8456,13 +8456,15 @@ function showScanAssign(p) {
   function render(keepScroll) {
     var scroll = keepScroll ? scanAssignList.scrollTop : 0;
     var list = p.listId ? findBulkList(p.listId) : null;
+    var placedCount = (p.qty || 1) - pool;
     scanAssignSub.textContent = p.part + ' \u00b7 ' + (p.name || 'Unknown part') + ' \u00b7 ' + p.colour +
-      ' \u00b7 ' + pool + ' of ' + (p.qty || 1) + ' left to place';
+      (pool > 0 ? ' \u00b7 ' + pool + ' of ' + (p.qty || 1) + ' left to place'
+                : ' \u00b7 ' + placedCount + ' placed \u2014 keep tapping \u2212 for more copies');
     scanAssignList.innerHTML = '';
     if (list) {
       var bulkBtn = document.createElement('button');
       bulkBtn.type = 'button'; bulkBtn.className = 'hunt-choice assign-bulk';
-      bulkBtn.textContent = pool > 0 ? 'Keep ' + pool + ' in bulk list' : 'All placed \u2014 back to scanning';
+      bulkBtn.textContent = pool > 0 ? 'Keep ' + pool + ' in bulk list' : 'Done \u2014 back to scanning';
       bulkBtn.addEventListener('click', function () { hideScanAssign(); resumeScanAfterAssign(); });
       scanAssignList.appendChild(bulkBtn);
     }
@@ -8482,20 +8484,26 @@ function showScanAssign(p) {
       var kindaBtn = el('button', 'kinda-btn assign-kinda-btn', '\u2248+');
       kindaBtn.type = 'button';
       kindaBtn.setAttribute('aria-label', 'Place one as kinda placeholder');
-      kindaBtn.disabled = pool <= 0 || rem <= 0;
+      kindaBtn.disabled = rem <= 0;
       kindaBtn.addEventListener('click', function () {
-        if (pool <= 0 || rem <= 0) return;
+        if (rem <= 0) return;
+        var fromPool = pool > 0, savedList = p.listId;
+        if (!fromPool) p.listId = null; // extra copy in hand, not from bulk
         var credited = placeKinda() || 0;
-        if (credited > 0) { pool -= credited; (placed[key] = placed[key] || []).push('kinda'); render(true); }
+        p.listId = savedList;
+        if (credited > 0) { pool -= credited; (placed[key] = placed[key] || []).push({ kind: 'kinda', fromPool: fromPool }); render(true); }
       });
       var minus = el('button', 'build-step-btn', '\u2212');
       minus.type = 'button';
       minus.setAttribute('aria-label', 'Place one in this set');
-      minus.disabled = pool <= 0 || rem <= 0;
+      minus.disabled = rem <= 0;
       minus.addEventListener('click', function () {
-        if (pool <= 0 || rem <= 0) return;
+        if (rem <= 0) return;
+        var fromPool = pool > 0, savedList = p.listId;
+        if (!fromPool) p.listId = null;
         var credited = placeExact() || 0;
-        if (credited > 0) { pool -= credited; (placed[key] = placed[key] || []).push('exact'); render(true); }
+        p.listId = savedList;
+        if (credited > 0) { pool -= credited; (placed[key] = placed[key] || []).push({ kind: 'exact', fromPool: fromPool }); render(true); }
       });
       var qtyEl = el('span', 'assign-qty', rem + ' of ' + qtyTotal + ' left');
       var plus = el('button', 'build-step-btn', '+');
@@ -8504,8 +8512,11 @@ function showScanAssign(p) {
       plus.disabled = !(placed[key] && placed[key].length);
       plus.addEventListener('click', function () {
         if (!(placed[key] && placed[key].length)) return;
-        var kind = placed[key][placed[key].length - 1];
-        var back = unplace(kind) || 0;
+        var entry = placed[key][placed[key].length - 1];
+        var savedList2 = p.listId;
+        if (!entry.fromPool) p.listId = null;
+        var back = unplace(entry.kind) || 0;
+        p.listId = savedList2;
         if (back > 0) { pool += back; placed[key].pop(); render(true); }
       });
       ctl.appendChild(minus); ctl.appendChild(qtyEl); ctl.appendChild(plus); ctl.appendChild(kindaBtn);
@@ -8538,7 +8549,7 @@ function showScanAssign(p) {
     var kindaCandidates = setsKindaForScannedPart(p.part, p.colour);
     kindaCandidates.forEach(function (c) {
       scanAssignList.appendChild(assignRow(
-        'kinda|' + c.setKey + '|' + c.colour, '\u2248 Kinda for ' + c.setName, c.colour, c.rem, c.qtyTotal, 'assign-kinda',
+        'kinda|' + c.setKey + '|' + c.colour, '\u2248 Kinda for ' + c.setName, c.colour, Math.max(0, c.rem - (c.kindaSum || 0)), c.qtyTotal, 'assign-kinda',
         function () { return assignKindaToSet(c, p, 1); },
         function () { return assignKindaToSet(c, p, 1); },
         function (kind) {
@@ -8555,9 +8566,9 @@ function showScanAssign(p) {
         }));
     });
     var any = candidates.length + kindaCandidates.length;
-    scanAssignNote.textContent = pool === 0 ? 'All placed. Back to keep scanning, \u2715 for the main screen.' :
+    scanAssignNote.textContent = pool <= 0 ? 'Keep tapping \u2212 if you have more copies. Back to keep scanning, \u2715 for the main screen.' :
       (any ? '' : 'Not needed \u2014 no tracked set still needs this piece, exact or kinda.');
-    scanAssignNote.hidden = pool > 0 && any > 0;
+    scanAssignNote.hidden = any > 0 && pool > 0;
     scanAssignList.scrollTop = scroll;
   }
   render(false);
