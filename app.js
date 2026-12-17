@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '3.87';
+var APP_VERSION = '3.88';
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -153,8 +153,8 @@ function picturedColour(item) {
  * imported set stores for that element, so an any-colour lot and a
  * colour-specific lot of the same part land on one card. */
 function effectiveColour(item) {
-  if (item.any) return picturedColour(item);
-  return item.colour || '';
+  if (item.any || !item.colour) return picturedColour(item);
+  return item.colour;
 }
 
 // The colour a lot groups under, for filtering and counting: its real
@@ -242,15 +242,11 @@ function rebuildCatCounts() {
 
 // The category shown in the type dropdown and used by the type filter.
 function displayCat(item) {
-  var raw = itemCat(item);
-  if (raw === 'Miscellaneous' || raw === 'Minifig / Accessories') return raw;
-  if (item.merged) {
-    if ((catLotCountMerged[raw] || 0) <= 1) return 'Miscellaneous';
-    return raw;
-  }
-  var m = catLotCount[item.setKey];
-  if (m && (m[raw] || 0) <= 1) return 'Miscellaneous';
-  return raw;
+  // v3.88 — every piece keeps its own category place. The old fold
+  // (categories with <2 open lots -> Miscellaneous) made pieces
+  // vanish from their type filter (Joseph's red 2x4 plate under
+  // Plates), so no folding: Plates is always Plates.
+  return itemCat(item);
 }
 
 /* Piece number = the LEGO design ID (middle segment of the lot id,
@@ -3065,12 +3061,13 @@ function rebuildTypeSelect() {
   // Remaining pieces per displayed category — small raw categories fold
   // into Miscellaneous (see displayCat), from the lots actually here.
   var catLeft = {};
-  // The dropdown counts what the cards show: in a multi-set view the
-  // merged pieces, so a category's number matches its cards.
+  var catExists = {};
   viewList().forEach(function (it) {
     var rem = remOf(it);
+    var n = statusFilter === 'done' ? it.qty - rem : statusFilter === 'all' ? it.qty : rem;
     var c = displayCat(it);
-    catLeft[c] = (catLeft[c] || 0) + rem;
+    catLeft[c] = (catLeft[c] || 0) + n;
+    if (it.qty > 0) catExists[c] = true;
   });
   // A category with nothing left to find gets no entry at all.
   var cats = Object.keys(catLeft).filter(function (c) { return catLeft[c] > 0; }).sort(function (a, b) {
@@ -3082,12 +3079,16 @@ function rebuildTypeSelect() {
   optAll.value = 'all';
   sel.appendChild(optAll);
   cats.forEach(function (c) {
-    var o = el('option', null, c + ' \u00b7 ' + catLeft[c] + ' left');
+    var o = el('option', null, c + ' \u00b7 ' + catLeft[c] + (statusFilter === 'done' ? ' done' : ' left'));
     o.value = c;
     sel.appendChild(o);
   });
-  // Keep the previous selection if it still exists.
-  sel.value = (current === 'all' || (catLeft[current] || 0) > 0) ? current : 'all';
+  if (current !== 'all' && catExists[current] && cats.indexOf(current) < 0) {
+    var oKeep = el('option', null, current + ' \u00b7 0 ' + (statusFilter === 'done' ? 'done' : 'left'));
+    oKeep.value = current;
+    sel.appendChild(oKeep);
+  }
+  sel.value = (current === 'all' || catExists[current]) ? current : 'all';
   typeFilter = sel.value;
 }
 

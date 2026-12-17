@@ -379,7 +379,7 @@ async function main() {
 
   // v3.1 type merges: the dropdown is built from the real app code.
   sandbox.rebuildTypeSelect();
-  check("types: v3.28 dropdown (15 cats)", sandbox.document.getElementById("typeSelect").children.map((o) => o.value), ["all", "Small pieces", "Plates", "Bricks", "Sloped Bricks", "Minifig / Accessories", "Technic Axles", "Miscellaneous", "Wheels and Tyres", "Technic Beams", "Technic Bricks", "Plates Special", "Technic Special", "Bars, Ladders and Fences", "Windows and Doors", "Transportation - Land"]);
+  check("types: v3.88 dropdown every cat own place", sandbox.document.getElementById("typeSelect").children.map((o) => o.value), ["all","Small pieces","Plates","Bricks","Sloped Bricks","Minifig / Accessories","Technic Axles","Wheels and Tyres","Miscellaneous","Technic Beams","Technic Bricks","Plates Special","Technic Special","Bars, Ladders and Fences","Windows and Doors","Bricks Curved","Flags, Banners and Signs","Plates Round Curved and Dishes","Technic Steering, Suspension and Engine","Transportation - Land","Bricks Round and Cones","Hinges, Arms and Turntables","Stickers","String, Bands and Reels"]);
   check("types: Minifig / Accessories never folds", sandbox.displayCat({ setKey: "8961-1", cat: "Minifig / Accessories" }), "Minifig / Accessories");
   check("types: 2-lot raw cat keeps its section", sandbox.displayCat({ setKey: "8961-1", cat: "Technic Special" }), "Technic Special");
   const catOf = (design) => sandbox.items.find((it) => it.id.split("-")[1] === design).cat;
@@ -870,14 +870,14 @@ async function main() {
   sandbox.saveCounts("8961-1", foldMap);
   sandbox.setSelected(["8961-1"]); // reloads counts, rebuilds the fold and dropdowns
   const openWheels = sandbox.items.find((it) => it.cat === "Wheels and Tyres" && sandbox.remOf(it) > 0);
-  check("fold: one lot left in Wheels and Tyres folds to Miscellaneous", sandbox.displayCat(openWheels), "Miscellaneous");
+  check("fold: one lot left keeps its own place (v3.88)", sandbox.displayCat(openWheels), "Wheels and Tyres");
   const doors = sandbox.items.filter((it) => it.cat === "Windows and Doors");
   check("fold: three lots left in Windows and Doors keeps its section", doors.every((it) => sandbox.displayCat(it) === "Windows and Doors"), true);
   check("fold: two lots left in Plates keeps its section", sandbox.displayCat(sandbox.items.find((it) => it.cat === "Plates" && sandbox.remOf(it) > 0)), "Plates");
   check("fold: Bricks fully open keeps its section", sandbox.displayCat(sandbox.items.find((it) => it.cat === "Bricks")), "Bricks");
   const typeVals = $("typeSelect").children.map((o) => o.value);
   check("dropdown: fully found categories get no entry", ["Small pieces", "Technic Axles", "Technic Bricks", "Technic Pins / Bushes"].some((c) => typeVals.includes(c)), false);
-  check("dropdown: folded Wheels and Tyres gets no entry", typeVals.includes("Wheels and Tyres"), false);
+  check("dropdown: Wheels and Tyres keeps entry (v3.88)", typeVals.includes("Wheels and Tyres"), true);
   check("dropdown: Windows and Doors still listed", typeVals.includes("Windows and Doors"), true);
   check("dropdown: no type shows 0 left", $("typeSelect").children.map((o) => o.textContent).some((t) => t.indexOf(" 0 left") >= 0), false);
   // Live fold: finding one of the three Windows and Doors lots keeps it
@@ -889,9 +889,9 @@ async function main() {
   check("dropdown: live tap keeps Windows and Doors", $("typeSelect").children.map((o) => o.value).includes("Windows and Doors"), true);
   const doorLot2 = sandbox.items.find((it) => it.cat === "Windows and Doors" && sandbox.remOf(it) > 0);
   sandbox.changeRemaining(doorLot2, -1);
-  check("fold: second live tap folds Windows and Doors", sandbox.displayCat(doorLot2), "Miscellaneous");
+  check("fold: second live tap keeps Windows and Doors (v3.88)", sandbox.displayCat(doorLot2), "Windows and Doors");
   sandbox.rebuildTypeSelect();
-  check("dropdown: second live tap drops Windows and Doors", $("typeSelect").children.map((o) => o.value).includes("Windows and Doors"), false);
+  check("dropdown: second live tap keeps Windows and Doors (v3.88)", $("typeSelect").children.map((o) => o.value).includes("Windows and Doors"), true);
   // Colour dropdown: a family with nothing left gets no entry either.
   const colourMap = {};
   inv8961.items.forEach((it) => { colourMap[it.id] = it.qty; });
@@ -3467,7 +3467,7 @@ async function main() {
   // v3.50: the sidebar footer shows the app version under Change
   // password, reading the same constant the header carries.
   check("version49: footer shows the app version", $("appVersion").textContent, "v" + sandbox.APP_VERSION);
-  check("version87: app version is 3.87", sandbox.APP_VERSION, "3.87");
+  check("version88: app version is 3.88", sandbox.APP_VERSION, "3.88");
   // Escape closes it the same way as X: back() first, hidden on popstate.
   const escBacksBefore = hist37.filter((c) => c[0] === "back").length;
   sandbox.document.listeners.keydown[0]({ key: "Escape" });
