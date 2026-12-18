@@ -379,7 +379,7 @@ async function main() {
 
   // v3.1 type merges: the dropdown is built from the real app code.
   sandbox.rebuildTypeSelect();
-  check("types: v3.88 dropdown every cat own place", sandbox.document.getElementById("typeSelect").children.map((o) => o.value), ["all","Small pieces","Bricks","Plates","2 studs wide","Technic","Sloped Bricks","Minifig / Accessories","Technic Axles","Wheels and Tyres","Miscellaneous","Technic Beams","Technic Bricks","Plates Special","Technic Special","Bars, Ladders and Fences","Windows and Doors","Bricks Curved","Flags, Banners and Signs","Plates Round Curved and Dishes","Technic Steering, Suspension and Engine","Transportation - Land","Bricks Round and Cones","Hinges, Arms and Turntables","Stickers","String, Bands and Reels"]);
+  check("types: v3.88 dropdown every cat own place", sandbox.document.getElementById("typeSelect").children.map((o) => o.value), ["all","Small pieces","Bricks","2 studs wide","Plates","Technic","Sloped Bricks","Minifig / Accessories","Technic Axles","Wheels and Tyres","Miscellaneous","Technic Beams","Technic Bricks","Plates Special","Technic Special","Bars, Ladders and Fences","Windows and Doors","Bricks Curved","Flags, Banners and Signs","Plates Round Curved and Dishes","Technic Steering, Suspension and Engine","Transportation - Land","Bricks Round and Cones","Hinges, Arms and Turntables","Stickers","String, Bands and Reels"]);
   check("types: Minifig / Accessories never folds", sandbox.displayCat({ setKey: "8961-1", cat: "Minifig / Accessories" }), "Minifig / Accessories");
   check("types: 2-lot raw cat keeps its section", sandbox.displayCat({ setKey: "8961-1", cat: "Technic Special" }), "Technic Special");
   const catOf = (design) => sandbox.items.find((it) => it.id.split("-")[1] === design).cat;
@@ -416,6 +416,38 @@ async function main() {
   sandbox.changeRemaining(propLot, -1);
   check("sec89: update in one section shows in all (same lot)", sandbox.remOf(propLot), beforeRem - 1);
   sandbox.changeRemaining(propLot, 1);
+  // v3.90 piece-by-piece audit regressions (one per error class)
+  const w90 = (it) => sandbox.studWidth(it);
+  const cat90 = (it) => sandbox.itemCat(it);
+  check("sec90: bow-tie print tile not Sloped", cat90({id:"x-11203pr0003-White",cat:"Sloped Bricks",dim:"",name:"Tile Round 2 x 2 with Bow Tie Print"}), "Plates");
+  check("sec90: gear print plate not Technic Bricks", cat90({id:"x-3776-Black",cat:"Technic Bricks",dim:"",name:"Plate Special 2 x 2 with Gear Catchers"}), "Plates Special");
+  check("sec90: Panel 3 x 11 x 1 not Small", cat90({id:"x-15458-Black",cat:"Small pieces",dim:"",name:"Technic Panel 3 x 11 x 1"}), "Technic Panels");
+  check("sec90: Panel 3 x 11 x 1 in Panels+Technic, width 1", sec({id:"x-15458-Black",cat:"Small pieces",dim:"",name:"Technic Panel 3 x 11 x 1"}).sort(), ["Panels","Small pieces","Technic","Technic Panels"]);
+  check("sec90: Plate 2 x 3 with 1 x 1 Cutout not Small, 2-wide", sec({id:"x-73831-Black",cat:"Small pieces",dim:"",name:"Plate 2 x 3 with 1 x 1 Cutout"}).sort(), ["2 studs wide","Plates"]);
+  check("sec90: connector block 3x6 not Small", sec({id:"x-32307-Black",cat:"Small pieces",dim:"",name:"Technic Axle Connector Block 3 x 6 with 6 Axleholes"}).includes("Small pieces"), false);
+  check("sec90: connector block base Technic Connectors", cat90({id:"x-61904-Black",cat:"Technic Connectors",dim:"",name:"Technic Axle and Pin Connector Block 4 x 3"}), "Technic Connectors");
+  check("sec90: Tyre 21 x 6 mm width 3, no width section", w90({id:"x-50861-Black",cat:"Wheels and Tyres",dim:"21 \u00d7 6 studs",name:"Tyre 21 x 6"}), 3);
+  check("sec90: Wheel Centre 15 x 6 is 2-wide", sec({id:"x-50862-Black",cat:"Wheels and Tyres",dim:"15 \u00d7 6 studs",name:"Wheel Centre 15 x 6 City Motorcycle with Stub Axles"}).includes("2 studs wide"), true);
+  check("sec90: Wheel 11 x 8 mm is Small", w90({id:"x-42610-Black",cat:"Wheels and Tyres",dim:"",name:"Wheel 11 x 8 with Center Groove"}), 1);
+  check("sec90: L liftarm 3x5 is Small", sec({id:"x-32526-Black",cat:"Technic Beams",dim:"",name:"Technic Beam 3 x 5 L-Shape Thick"}).includes("Small pieces"), true);
+  check("sec90: bent beam 2x4 L is Small not 2-wide", sec({id:"x-32140-Black",cat:"Technic Beams",dim:"",name:"Technic Beam 2 x 4 L-Shape Thin"}).sort(), ["Small pieces","Technic","Technic Beams"]);
+  check("sec90: beam frame not Small", sec({id:"x-64178-Black",cat:"Technic Beams",dim:"",name:"Technic Beam Frame 5 x 11"}).includes("Small pieces"), false);
+  check("sec90: tread sprocket large not Small", sec({id:"x-57519-Black",cat:"Small pieces",dim:"",name:"Technic Tread Sprocket Large, 10 Tooth"}).includes("Small pieces"), false);
+  check("sec90: turntable 4x4 not Small base", cat90({id:"x-61485-Black",cat:"Hinges, Arms and Turntables",dim:"",name:"Turntable 4 x 4 Square Base, Locking"}), "Hinges, Arms and Turntables");
+  check("sec90: Flag 2x2 no width section", sec({id:"x-2335-White",cat:"Flags, Banners and Signs",dim:"2 \u00d7 2 studs",name:"Flag 2 x 2 Square"}), ["Flags, Banners and Signs"]);
+  check("sec90: Axle Hose Soft not Small", w90({id:"x-32199-Black",cat:"Tubes and Hoses",dim:"",name:"Technic Axle Hose Soft 11L"}), null);
+  check("sec90: Bar Ring 7L Diameter width 7", w90({id:"x-79851-Black",cat:"Bars, Ladders and Fences",dim:"",name:"Bar, Ring 7L Diameter"}), 7);
+  check("sec90: minifig shovel Small+Minifig", sec({id:"x-3837-Black",cat:"Minifig / Accessories",dim:"",name:"Equipment Shovel"}).sort(), ["Minifig / Accessories","Small pieces"]);
+  check("sec90: minifig torso Minifig only", sec({id:"x-76382-Black",cat:"Minifig / Accessories",dim:"",name:"Minifig Torso with Print"}), ["Minifig / Accessories"]);
+  check("sec90: worm gear Small", w90({id:"x-4716-Black",cat:"Technic Bricks",dim:"",name:"Technic Worm Gear"}), 1);
+  check("sec90: knob wheel 2-wide", w90({id:"x-32072-Black",cat:"Technic Special",dim:"",name:"Technic Knob Wheel"}), 2);
+  check("sec90: rotation joint brick 2x2 is 2-wide not Small", sec({id:"x-48169-Black",cat:"Technic Bricks",dim:"",name:"Technic Brick Special 2 x 2 with Pin Hole, Rotation Joint Socket"}).includes("2 studs wide"), true);
+  check("sec90: special brick in Bricks umbrella", sec({id:"x-30136-Black",cat:"Miscellaneous",dim:"",name:"Brick Special 1 x 2 with Log Profile"}).sort(), ["Bricks","Miscellaneous","Small pieces"]);
+  check("sec90: hinge plate in Hinges", sec({id:"x-2429-Black",cat:"Plates Special",dim:"",name:"Hinge Plate 1 x 4 with 2 Fingers"}).includes("Hinges, Arms and Turntables"), true);
+  check("sec90: wedge plate boat bow not Sloped", cat90({id:"x-2621-Black",cat:"Sloped Bricks",dim:"",name:"Wedge Plate 9 x 10 Boat Bow"}), "Plates Wedged");
+  check("sec90: axle hole is not Technic Axles", sec({id:"x-3941-Black",cat:"Bricks Round and Cones",dim:"",name:"Brick Round 2 x 2 with Axle Hole"}).includes("Technic Axles"), false);
+  check("sec90: Duplo gear no width section", w90({id:"x-26832-Black",cat:"Duplo, Quatro and Primo",dim:"",name:"Duplo Gear 4 x 4, 8 Tooth"}), null);
+  check("sec90: rigid hose Small+Tubes", sec({id:"x-75c10-Black",cat:"Tubes and Hoses",dim:"",name:"Hose, Rigid 3mm D. 10L"}).sort(), ["Small pieces","Tubes and Hoses"]);
 
   // Pure helpers.
   check("normalize: bare number gets -1", sandbox.normalizeSetNumInput("10294"), "10294-1");
@@ -1561,7 +1593,7 @@ async function main() {
   const buildTypeSel = () => sandbox.buildTypeSelectEl;
   const buildRowCount = () => [...sandbox.buildPanel.children].filter((c) => c.className.indexOf("build-row") === 0).length;
   check("buildfilter: colour options", buildColourSel().children.map((o) => o.value), ["all", "Black", "Dark Grey", "Light Grey", "White", "Clear", "Blue", "Yellow", "Lime Green", "Orange", "Trans-Red", "Red", "Trans-Orange", "Trans-Blue", "Trans-Green", "Trans-Brown", "Tan"]);
-  check("buildfilter: type options", buildTypeSel().children.map((o) => o.value), ["all", "Bricks", "Small pieces", "Plates", "Technic Axles", "Technic Bricks", "Miscellaneous", "Sloped Bricks", "Wheels and Tyres", "Technic Special", "Minifig / Accessories", "Technic Beams", "Bars, Ladders and Fences", "String, Bands and Reels", "Plates Special", "Technic Steering, Suspension and Engine", "Flags, Banners and Signs", "Windows and Doors", "Plates Round Curved and Dishes", "Bricks Curved", "Transportation - Land", "Bricks Round and Cones", "Stickers", "Hinges, Arms and Turntables"]);
+  check("buildfilter: type options", buildTypeSel().children.map((o) => o.value), ["all", "Bricks", "2 studs wide", "Small pieces", "Plates", "Technic Axles", "Technic", "Technic Bricks", "Miscellaneous", "Sloped Bricks", "Wheels and Tyres", "Technic Special", "Minifig / Accessories", "Technic Beams", "Bars, Ladders and Fences", "String, Bands and Reels", "Plates Special", "Technic Steering, Suspension and Engine", "Flags, Banners and Signs", "Windows and Doors", "Plates Round Curved and Dishes", "Bricks Curved", "Transportation - Land", "Bricks Round and Cones", "Stickers", "Hinges, Arms and Turntables"]);
   check("buildfilter: all rows at first", buildRowCount(), 139);
   buildColourSel().value = "Black";
   buildColourSel().listeners.change[0]();
@@ -1569,7 +1601,7 @@ async function main() {
   check("buildfilter: colour selection sticks", sandbox.buildColourFilter, "Black");
   buildTypeSel().value = "Small pieces";
   buildTypeSel().listeners.change[0]();
-  check("buildfilter: Black + Small pieces shows 3 lots (v3.67)", buildRowCount(), 3);
+  check("buildfilter: Black + Small pieces shows 14 lots (v3.90 multi-section)", buildRowCount(), 14);
   buildTypeSel().value = "Wheels and Tyres";
   buildTypeSel().listeners.change[0]();
   buildColourSel().value = "Tan";
@@ -1579,10 +1611,10 @@ async function main() {
   buildTypeSel().listeners.change[0]();
   buildColourSel().value = "Black";
   buildColourSel().listeners.change[0]();
-  check("buildfilter: Black + Small pieces again shows 3 lots", buildRowCount(), 3);
+  check("buildfilter: Black + Small pieces again shows 14 lots", buildRowCount(), 14);
   buildColourSel().value = "all";
   buildColourSel().listeners.change[0]();
-  check("buildfilter: Small pieces alone shows 22 lots", buildRowCount(), 22);
+  check("buildfilter: Small pieces alone shows 71 lots (v3.90 multi-section)", buildRowCount(), 71);
   buildTypeSel().value = "all";
   buildTypeSel().listeners.change[0]();
   check("buildfilter: back to all rows", buildRowCount(), 139);
@@ -3496,7 +3528,7 @@ async function main() {
   // v3.50: the sidebar footer shows the app version under Change
   // password, reading the same constant the header carries.
   check("version49: footer shows the app version", $("appVersion").textContent, "v" + sandbox.APP_VERSION);
-  check("version89: app version is 3.89", sandbox.APP_VERSION, "3.89");
+  check("version90: app version is 3.90", sandbox.APP_VERSION, "3.90");
   // Escape closes it the same way as X: back() first, hidden on popstate.
   const escBacksBefore = hist37.filter((c) => c[0] === "back").length;
   sandbox.document.listeners.keydown[0]({ key: "Escape" });

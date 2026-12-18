@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '3.89';
+var APP_VERSION = '3.90';
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -208,10 +208,147 @@ function photoClassFor(colour) { return colour === 'Black' ? ' black-photo' : ''
 // whose stored cat is stale — a pin's old 'Technic Pins / Bushes', a
 // connector's 'Tubes and Hoses', 73587's one-off Miscellaneous.
 var SMALL_CONNECTOR_PARTS = { '6590': 1, '73587': 1, '41669': 1, '62462': 1 };
+
+/* v3.90 — piece-by-piece classification audit (Joseph, Dec 17: "things
+ * are definitely in the wrong section"). Every unique part in the
+ * Rebrickable catalog (65,097 — a superset of every loaded/cached set)
+ * plus all 1,462 lots of his five sets were checked against the v3.89
+ * rules. Error classes found, each now a rule below + harness test:
+ *  1. Print text hijacked keywords: a tile printed with a bow tie went
+ *     to Sloped Bricks, a plate printed with gears to Technic Bricks,
+ *     a tooth print to Small. -> decoration after "with ... Print" is
+ *     stripped before any keyword test (cleanPartName).
+ *  2. "1 x 1" matched inside "11 x 1" / "with 1 x 1 Cutout": Technic
+ *     Panel 3 x 11 x 1 and Plate 2 x 3 with 1 x 1 Cutout landed in
+ *     Small. -> only the FIRST footprint in the name counts, and a
+ *     cutout is a hole, not the footprint.
+ *  3. All Technic Connectors forced Small, including 3x6 / 4x3
+ *     connector blocks. -> connectors are Small only with no footprint
+ *     or a 1-wide footprint; blocks keep Technic Connectors + width.
+ *  4. Wheel/tyre names are millimetres, parsed as studs ("Tyre 21 x 6"
+ *     became 21x6 studs). -> mm diameter / 8 = stud width (11mm Small,
+ *     15/18mm 2-wide, 21mm neither, 30.4mm 4-wide...).
+ *  5. L/T/bent liftarms are 1-wide pieces with 2-D bounding boxes
+ *     (Beam 3 x 5 L was excluded from Small, Beam 2 x 4 L sat in
+ *     2-wide). -> liftarm shapes are width 1; beam FRAMES are not.
+ *  6. Tooth count sized sprockets/turntables (Tread Sprocket Large
+ *     10 Tooth -> Small; turntables' base cat was Small). -> teeth
+ *     only size real gears; sprockets/turntables use diameter.
+ *  7. Cloth/string/tool sizes are not footprints (Flag 2 x 2, Axle
+ *     Hose Soft 11L, brick separator) -> no width section.
+ *  8. Bar Ring 7L Diameter -> Small via "bar". Diameter wins.
+ *  9. Minifig equipment/weapons/tools, small animals/plants/food,
+ *     crystals, ball joints, worm gears, universal joints, rigid
+ *     hose had no width at all -> they attach to / fit one stud: Small.
+ * 10. Family umbrellas missed members: Technic Panels not in Panels,
+ *     special bricks (stored Miscellaneous) not in Bricks, hinge
+ *     plates not in Hinges, wedge plates, containers... -> name-family
+ *     multi-membership in sectionsOf.
+ * Joseph's explicit calls stand: 8/12-tooth gears Small, 16/24-tooth
+ * 2-wide; Tiles are Plates; minifig body/headwear stay Minifig-only
+ * (equipment/weapons also Small); explicit part overrides below only
+ * where name/dim genuinely mislead. Filter/display only. */
+
+// Decoration text ("with Bow Tie Print", "with Gear Print") describes
+// ink, not shape — strip it before keyword tests.
+function cleanPartName(name) {
+  return String(name || '')
+    .replace(/\[[^\]]*\]/g, ' ')
+    .replace(/\bwith\b.*\bprint\b.*$/i, ' ')
+    .replace(/\bwith\b.*\bpattern\b.*$/i, ' ')
+    .replace(/\s+/g, ' ').trim();
+}
+function partNameOf(item) { return cleanPartName(item && item.name); }
+// First NxN footprint in a name (decimals allowed). A later "1 x 1
+// Cutout" is a hole; "11 x 1" is eleven by one.
+function footprintOf(name) {
+  var m = String(name || '').match(/(\d+(?:\.\d+)?)\s*[x×]\s*(\d+(?:\.\d+)?)/i);
+  return m ? [parseFloat(m[1]), parseFloat(m[2])] : null;
+}
+// Name-family -> base section, for correcting keyword-hijacked stored
+// categories at display time (cached lots keep their stored data).
+function familyFromName(name) {
+  var n = name;
+  if (/^duplo/i.test(n)) return 'Duplo, Quatro and Primo';
+  if (/^modulex/i.test(n)) return 'Modulex';
+  if (/^minidoll|^large figure/i.test(n)) return 'Minifig / Accessories';
+  if (/^technic panel/i.test(n)) return 'Technic Panels';
+  if (/^technic beam/i.test(n)) return 'Technic Beams';
+  if (/connector|technic block/i.test(n)) return 'Technic Connectors';
+  if (/^technic (gear|gearbox|worm gear)|^gear rack|^worm gear|gearbox/i.test(n)) return 'Technic Bricks';
+  if (/^technic/i.test(n)) return 'Technic Special';
+  if (/^plate special/i.test(n)) return 'Plates Special';
+  if (/^plate (round|oval)|^dish/i.test(n)) return 'Plates Round Curved and Dishes';
+  if (/^wedge plate/i.test(n)) return 'Plates Wedged';
+  if (/^(plate|tile|baseplate)\b/i.test(n)) return 'Plates';
+  if (/^(brick sloped|slope|brick curved.*slope)/i.test(n)) return 'Sloped Bricks';
+  if (/^brick wedged/i.test(n)) return 'Bricks Wedged';
+  if (/^brick curved/i.test(n)) return 'Bricks Curved';
+  if (/^brick (round|arch)|^cone|^cylinder/i.test(n)) return 'Bricks Round and Cones';
+  if (/^brick\b/i.test(n)) return 'Bricks';
+  if (/^panel\b/i.test(n)) return 'Panels';
+  if (/^(window|door|glass)\b/i.test(n)) return 'Windows and Doors';
+  if (/^(flag|banner|sign)\b/i.test(n)) return 'Flags, Banners and Signs';
+  if (/^(wheel|tyre|tire|hub)\b/i.test(n)) return 'Wheels and Tyres';
+  if (/^(animal|creature|insect)\b/i.test(n)) return 'Animals / Creatures';
+  if (/^(plant|flower|leaf|leaves)\b/i.test(n)) return 'Plants & Trees';
+  if (/^(minifig|equipment|weapon|tool,|sports|musical|book|bag|ring|food)\b/i.test(n)) return 'Minifig / Accessories';
+  if (/^duplo/i.test(n)) return 'Duplo, Quatro and Primo';
+  if (/^(boat|hull|ship)\b/i.test(n)) return 'Transportation - Sea and Air';
+  if (/^sticker/i.test(n)) return 'Stickers';
+  if (/^(string|rubber|chain)\b/i.test(n)) return 'String, Bands and Reels';
+  if (/^(hose|tube)\b/i.test(n)) return 'Tubes and Hoses';
+  if (/^(bar|ladder|fence|gate|antenna|lever|handle)\b/i.test(n)) return 'Bars, Ladders and Fences';
+  if (/^(hinge|turntable|arm\b)/i.test(n)) return 'Hinges, Arms and Turntables';
+  if (/^(launcher|projectile|cannon)\b/i.test(n)) return 'Projectiles / Launchers';
+  if (/^(wave|flame|lightning|energy|smoke|cloud|ghost)\b/i.test(n)) return 'Energy Effects';
+  if (/^rock\b/i.test(n)) return 'Rock';
+  if (/^minidoll|^large figure/i.test(n)) return 'Minifig / Accessories';
+  if (/^(belville|scala|clikits|fabuland)/i.test(n)) return 'Belville, Scala and Fabuland';
+  if (/^modulex/i.test(n)) return 'Modulex';
+  if (/^(plane|helicopter|vehicle|car|truck|train|boat|ship|hull)/i.test(n)) return 'Transportation - Sea and Air';
+  if (/gearbox/i.test(n)) return 'Technic Bricks';
+  if (/^(container|box|crate|bucket|barrel|chest|bracket)\b/i.test(n)) return 'Miscellaneous';
+  return null;
+}
+function isTrueGear(name) {
+  return /\bgear\b|\bgearwheel\b/i.test(name) &&
+    !/sprocket|turntable|duplo|landing gear|gear catcher|gear hole|wheel|large figure|gear shifter|^play gear|fits gear/i.test(name) &&
+    !/^plate|^tile|^brick special/i.test(name);
+}
+function isBowBrick(name) {
+  return /\bbow\b/i.test(name) && /brick|arch|curved|slope/i.test(name) &&
+    !/boat|hull|tie|print/i.test(name);
+}
 function itemCat(item) {
-  if (SMALL_CONNECTOR_PARTS[partNumOf(item)]) return 'Small pieces';
-  if (item.cat === 'Technic Pins / Bushes' || item.cat === 'Technic Connectors') return 'Small pieces';
-  return item.cat || 'Other';
+  var pn = partNumOf(item);
+  if (SMALL_CONNECTOR_PARTS[pn]) return 'Small pieces';
+  var name = partNameOf(item);
+  var cat = item.cat || 'Other';
+  if (cat === 'Technic Pins / Bushes') return 'Small pieces';
+  if (cat === 'Technic Connectors') {
+    var fp = footprintOf(name);
+    // Connector blocks (3x6, 4x3...) are not small pieces.
+    if (fp && Math.min(fp[0], fp[1]) >= 2) return 'Technic Connectors';
+    return 'Small pieces';
+  }
+  if (name) {
+    var fam = familyFromName(name);
+    if (/^(modulex|duplo)\b/i.test(name) && fam && /Small|Sloped|Technic Bricks|Gear Parts/.test(cat)) return fam;
+    if (/^wedge plate/i.test(name)) return 'Plates Wedged';
+    // Stored cats that keyword rules could hijack get re-derived from
+    // the name when the name does not justify them.
+    if (cat === 'Small pieces') {
+      var fp2 = footprintOf(name);
+      var smallOk = fp2 ? Math.min(fp2[0], fp2[1]) <= 1 :
+        /pin|bush|connector|technic tooth|antenna/i.test(name);
+      if (!smallOk) return fam || 'Miscellaneous';
+    }
+    if (cat === 'Sloped Bricks' && !/slop|arch|ramp|roof|wedge/i.test(name) && !isBowBrick(name)) return fam || 'Miscellaneous';
+    if (cat === 'Technic Bricks' && !/^technic/i.test(name) && !isTrueGear(name) &&
+        !/sprocket/i.test(name)) return fam || 'Miscellaneous';
+  }
+  return cat;
 }
 
 // Lots still open (pieces remaining) per raw category, per set — rebuilt
@@ -259,23 +396,122 @@ function displayCat(item) {
  * 16/24-tooth ~2 wide -> 2 studs wide, per Joseph), wheels,
  * turntables. Family umbrellas: Plates/Bricks/Technic families also appear
  * under Plates/Bricks/Technic. Filter/display only — lots are the
- * same objects, so updating in one section updates everywhere. */
-var ONE_WIDE_CATS = { 'Technic Axles':1, 'Technic Beams':1, 'Technic Pins / Bushes':1,
-  'Technic Connectors':1, 'Bars, Ladders and Fences':1 };
+ * same objects, so updating in one section updates everywhere.
+ * v3.90 width rules: see the audit block above itemCat. */
+var ONE_WIDE_CATS = { 'Technic Axles':1, 'Technic Pins / Bushes':1 };
+// Explicit widths where name/dim genuinely mislead (documented):
+var PART_WIDTH = {
+  '3648': 2,   // Technic Gear 24 Tooth (8961 dim says Ø24mm; Joseph: 24t = 2-wide)
+  '4185': 3,   // Technic Wedge Belt Wheel / Pulley, Ø24mm
+  '64711': 8,  // Wheel Hard Plastic with Small Cleats, Ø62mm
+  '64712': 8,  // Wheel Hard Plastic with Small Cleats and Flanges, giant
+  '57519': 3,  // Technic Tread Sprocket Large, 10 Tooth (~3 studs across)
+  '57520': 2,  // Technic Tread Sprocket Small, 6 Tooth
+  '42529': 4,  // Technic Tread Sprocket Large Diameter, 14 Tooth
+  '6020': 3,   // Bar 7 x 3 with Double Clips (Ladder) — 3 wide, not 1
+  '53992': 2,  // Technic Tread Large link width
+  '88323': 2,  // Technic Link Tread Wide
+  '64786': 1,  // Rock Crystal (attaches to one stud)
+  '32072': 2,  // Technic Knob Wheel
+  '30166': 2,  // Plate Special / Shield Rectangular with 4 Studs
+  '6536': 1    // Technic Axle and Pin Connector Perpendicular (1-wide arms, 2x2 bbox)
+};
+// Bent/L/T liftarms in the nameless 8961-1 list (shape = 1 wide):
+var LIFTARM_PARTS = { '32348':1, '32009':1, '6629':1, '32523':1 };
 function studWidth(item) {
-  var t = String((item && item.dim) || '') + ' ' + String((item && item.name) || '');
-  var g = t.match(/(\d+)\s*[- ]?tooth/i) || t.match(/gear[^0-9]*(\d+)\s*t\b/i);
-  if (g) { var teeth = parseInt(g[1], 10);
-    if (teeth <= 12) return 1;
-    if (teeth <= 24) return 2;
-    return Math.round(teeth / 8); }
-  var m = t.match(/(\d+(?:\.\d+)?)\s*[×x]\s*(\d+(?:\.\d+)?)/i);
-  if (m) return Math.min(parseFloat(m[1]), parseFloat(m[2]));
-  var d = t.match(/(\d+(?:\.\d+)?)\s*(?:studs?\s+)?diameter/i) || t.match(/diameter\s*(\d+(?:\.\d+)?)/i);
-  if (d) return Math.round(parseFloat(d[1]));
-  if (/studs?\s+long/i.test(t) || /\baxle\b/i.test(t) || /\bbar\b[^0-9]*\d+\s*L\b/i.test(t)) return 1;
-  if (/single stud|1 stud\b|one stud/i.test(t)) return 1;
-  if (item && ONE_WIDE_CATS[item.cat]) return 1;
+  var pn = partNumOf(item);
+  if (PART_WIDTH[pn] !== undefined) return PART_WIDTH[pn];
+  if (LIFTARM_PARTS[pn]) return 1;
+  if (SMALL_CONNECTOR_PARTS[pn]) return 1;
+  var name = partNameOf(item);
+  var cat = item.cat || '';
+  var dim = String(item.dim || '');
+  // No width section: cloth/flag/string/sticker/tool sizes are not a
+  // stud footprint; Duplo/Modulex studs are a different grid.
+  if (/^sticker|sticker sheet|sail|cape|tent fabric|poster|booklet|trading card/i.test(name)) return null;
+  if (/^(flag|banner)\b/i.test(name) || cat === 'Flags, Banners and Signs' && /^flag/i.test(name)) return null;
+  if (/^string\b|rubber band|axle hose|hose soft|separator tool|brick separator/i.test(name)) return null;
+  if (/^duplo|^modulex/i.test(name) || /Duplo|Modulex/.test(cat)) return null;
+  if (/^chain\b/i.test(name)) return null;
+  // Minifig body/headwear/hair stay Minifig-only (Joseph's bucket);
+  // equipment/weapons/tools are also Small (below).
+  if (/^minifig (torso|legs|head|upper|lower)|^headwear|^hair\b|helmet/i.test(name)) return null;
+  if (/minifig (torso|legs|head)/i.test(dim)) return null;
+  // Gears: teeth size real gears only (Joseph's mapping).
+  if (name && isTrueGear(name)) {
+    if (/worm gear/i.test(name)) return 1;
+    var g = name.match(/(\d+)\s*[- ]?tooth/i);
+    if (g) { var teeth = parseInt(g[1], 10);
+      if (teeth <= 12) return 1;
+      if (teeth <= 24) return 2;
+      return Math.round(teeth / 8); }
+    var gfp = footprintOf(name);
+    if (gfp) return Math.min(gfp[0], gfp[1]);
+    return null;
+  }
+  // Sprockets/turntables: diameter, never teeth, never Small by word.
+  if (/sprocket/i.test(name)) return /small/i.test(name) ? 2 : 3;
+  if (/turntable/i.test(name)) {
+    var tfp = footprintOf(name);
+    if (tfp) return Math.min(tfp[0], tfp[1]);
+    var tt = name.match(/(\d+)\s*[- ]?tooth/i);
+    if (tt) return Math.max(2, Math.round(parseInt(tt[1], 10) / 8));
+    return null;
+  }
+  // Diameter in the name wins over bar/axle words (Bar Ring 7L Diameter).
+  var dm = name.match(/(\d+(?:\.\d+)?)\s*L?\s*diameter/i) || name.match(/diameter\s*(\d+(?:\.\d+)?)/i);
+  if (dm && !/wheel|tyre|tire/i.test(name)) return Math.round(parseFloat(dm[1]));
+  // Wheels/tyres: name numbers are millimetres (Ø62, 30.4 x 20...).
+  if (/^(wheel|tyre|tire|hub)\b/i.test(name) && !/arch|mudguard|holder|cover/i.test(name)) {
+    var wm = name.match(/(\d+(?:\.\d+)?)/);
+    if (wm) { var mm = parseFloat(wm[1]);
+      if (mm >= 8) return Math.max(1, Math.round(mm / 8));
+      var wfp = footprintOf(name); // Wheel 2 x 2 = studs
+      if (wfp) return Math.min(wfp[0], wfp[1]); }
+    return null;
+  }
+  if (/knob wheel|pulley/i.test(name)) return 2;
+  // Liftarm shapes are 1-wide pieces whatever the bounding box says;
+  // beam frames/H-frames and forks keep their footprint.
+  if (/(beam|liftarm)/i.test(name) && !/frame|fork/i.test(name) &&
+      (/liftarm/i.test(name) || /\b[LT]\b|bent|triangle|quarter ellipse|thin/i.test(name) || footprintOf(name))) {
+    var bfp = footprintOf(name);
+    if (!bfp || Math.min(bfp[0], bfp[1]) <= 1 || /liftarm|\b[LT]\b|bent|triangle|quarter ellipse/i.test(name)) return 1;
+  }
+  // Panels are walls: "Panel 3 x 11 x 1" is 3 tall, 11 long, 1 thick.
+  if (/panel/i.test(name) && /x\s*1\s*$/i.test(name)) return 1;
+  // Footprint wins over small-attach words (a 2x2 rotation-joint
+  // brick is 2-wide, not Small); mm footprints convert at 8mm/stud.
+  var fp = footprintOf(name);
+  if (fp) { var w = Math.min(fp[0], fp[1]);
+    if (/\d\s*x\s*[\d.]+\s*mm/i.test(name)) return Math.max(1, Math.round(w / 8));
+    return w < 1 ? 1 : w; }
+  // Small-attach classes: fit/attach to one stud.
+  if (/^(equipment|weapon|tool,|sports|musical|food|ring|bag)\b/i.test(name) && !/wheelchair|stretcher|tent\b/i.test(name)) return 1;
+  if (/^launcher (trigger|weapon)|^projectile\b/i.test(name)) return 1;
+  if (/^(animal|creature)\b/i.test(name) && /small|baby|chick|duck|frog|fish|snake|spider|rat|mouse|bird|cat|dog|kitten|puppy|bunny|rabbit|turtle|snail|bee|butterfly|crab|octopus|penguin|owl|bat\b/i.test(name)) return 1;
+  if (/^plant\b/i.test(name) && !footprintOf(name)) return 1;
+  if (/^(flame|lightning)\b/i.test(name) && !footprintOf(name)) return 1;
+  if (/^lever\b/i.test(name) && !footprintOf(name)) return 1;
+  if (/^rock\b.*(crystal|gem|jewel)/i.test(name)) return 1;
+  if (/^(technic )?(ball joint|rotation joint)/i.test(name) || /universal joint|crankshaft|changeover catch|driving ring|pole reverser/i.test(name)) return 1;
+  if (/^hose\b.*rigid|rigid.*hose/i.test(name)) return 1;
+  if (/link tread/i.test(name)) return /wide/i.test(name) ? 2 : 1;
+  if (/differential/i.test(name)) return 2;
+  var dm2 = dim.match(/(\d+(?:\.\d+)?)\s*[×x]\s*(\d+(?:\.\d+)?)/);
+  if (dm2 && cat !== 'Wheels and Tyres' && cat !== 'Flags, Banners and Signs') {
+    var w2 = Math.min(parseFloat(dm2[1]), parseFloat(dm2[2]));
+    return w2 < 1 ? 1 : w2;
+  }
+  var dia = dim.match(/Ø\s*(\d+(?:\.\d+)?)\s*mm/i);
+  if (dia) return Math.max(1, Math.round(parseFloat(dia[1]) / 8));
+  if (/≈\s*1\s*stud|1 stud\b|single stud/i.test(dim)) return 1;
+  if (/\baxle\b/i.test(name) && !/hose/i.test(name)) return 1;
+  if (/\bbar\b[^0-9]*\d+\s*L\b/i.test(name)) return 1;
+  if (/\d+\s*L\b/.test(name) && /^(technic|bar|antenna|lever|handle)/i.test(name)) return 1;
+  if (ONE_WIDE_CATS[cat]) return 1;
+  if (cat === 'Technic Beams' && !/frame/i.test(name)) return 1;
+  if (cat === 'Technic Connectors' || cat === 'Small pieces') return 1;
   return null; // unknown: conservative, no width section
 }
 function sectionsOf(item) {
@@ -283,10 +519,37 @@ function sectionsOf(item) {
   function add(c) { if (c && !seen[c]) { seen[c] = 1; out.push(c); } }
   var base = displayCat(item);
   add(base);
+  var name = partNameOf(item);
   if (/^Plates/.test(base)) add('Plates');
   if (/Bricks/.test(base)) add('Bricks');
   if (/^Technic/.test(base)) add('Technic');
   if (/^Minifig/.test(base)) add('Minifig / Accessories');
+  if (/^Technic Panels/.test(base)) add('Panels');
+  if (/^Technic Beams/.test(base)) add('Technic Beams');
+  if (name) {
+    // Name-family multi-membership (v3.90): a piece shows in every
+    // family its name says it belongs to, whatever the stored cat.
+    if (/^brick\b/i.test(name)) add('Bricks');
+    if (/^(plate|tile|baseplate)\b/i.test(name)) add('Plates');
+    if (/sloped|slope/i.test(name) && /brick|plate|tile/i.test(name)) add('Sloped Bricks');
+    if (isBowBrick(name)) add('Sloped Bricks');
+    if (/^technic\b/i.test(name)) add('Technic');
+    if (/(beam|liftarm)/i.test(name) && /^technic/i.test(name)) add('Technic Beams');
+    if (/panel/i.test(name)) add('Panels');
+    if (/\baxle\s+\d+L\b/i.test(name) || /^technic axle$/i.test(name)) add('Technic Axles');
+    if (isTrueGear(name) || /^technic.*sprocket/i.test(name)) add('Technic Bricks');
+    if (/^(wheel|tyre|tire)\b/i.test(name)) add('Wheels and Tyres');
+    if (/hinge|turntable/i.test(name)) add('Hinges, Arms and Turntables');
+    if (/^minifig\b/i.test(name)) add('Minifig / Accessories');
+    if (/^wedge plate/i.test(name)) add('Plates Wedged');
+    if (/^brick wedged/i.test(name)) add('Bricks Wedged');
+    if (/^brick curved/i.test(name)) add('Bricks Curved');
+    if (/^brick (round|arch)|^cone|^cylinder/i.test(name)) add('Bricks Round and Cones');
+    if (/^plate (round|oval)|^dish/i.test(name)) add('Plates Round Curved and Dishes');
+    if (/^hose\b|pneumatic tube/i.test(name)) add('Tubes and Hoses');
+    if (/^animal|^creature/i.test(name)) add('Animals / Creatures');
+    if (/^plant|^flower/i.test(name)) add('Plants & Trees');
+  }
   var w = studWidth(item);
   if (w === 1) add('Small pieces');
   if (w === 2) add('2 studs wide');
@@ -4336,7 +4599,9 @@ function renderBuildPanel() {
   buildPanel.appendChild(filters);
   rebuildBuildFilterSelects(lots);
   var shown = lots.filter(function (lot) {
-    if (buildTypeFilter !== 'all' && itemCat(lot) !== buildTypeFilter) return false;
+    // v3.90: build-list type filter matches every section the piece
+    // belongs to (same multi-membership as the main dropdown).
+    if (buildTypeFilter !== 'all' && sectionsOf(lot).indexOf(buildTypeFilter) < 0) return false;
     if (buildColourFilter !== 'all' && effectiveColour(lot) !== buildColourFilter) return false;
     return true;
   });
@@ -4397,9 +4662,10 @@ function rebuildBuildFilterSelects(lots) {
   var typeLeft = {};
   lots.forEach(function (lot) {
     var c = effectiveColour(lot);
-    var t = itemCat(lot);
     colourLeft[c] = (colourLeft[c] || 0) + remOf(lot);
-    typeLeft[t] = (typeLeft[t] || 0) + remOf(lot);
+    sectionsOf(lot).forEach(function (t) {
+      typeLeft[t] = (typeLeft[t] || 0) + remOf(lot);
+    });
   });
   // Options in first-seen order, like the groups below. Every value
   // the set has is listed even at 0 left — the panel shows complete
