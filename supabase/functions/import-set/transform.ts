@@ -304,7 +304,9 @@ const EXPLICIT_CAT: Record<string, string> = {
   "64786": "Minifig / Accessories",
   "30385": "Minifig / Accessories",
   "61678": "Sloped Bricks",
-  "4287b": "Sloped Bricks",
+  "4287b": "Sloped Bricks", "4287": "Sloped Bricks",
+  "4287a": "Sloped Bricks", "4287c": "Sloped Bricks",
+  "6091": "Sloped Bricks", "41669": "Sloped Bricks",
   "3648": "Technic Bricks",
   "14185": "Technic Bricks",
   "64450": "Miscellaneous",
@@ -347,7 +349,8 @@ function isSlope(name: string): boolean {
   // v3.91: a curved no-stud brick (61678) IS a curved slope even
   // though its name says neither slope nor bow.
   return /slope/i.test(name) || /ROOF TILE/.test(name) || /^RAMP\b/i.test(name) ||
-    /^brick curved\b.*\bno studs\b/i.test(name) || /^(tile|plate) curved\b/i.test(name);
+    /^brick curved\b.*\bno studs\b/i.test(name) || /^(tile|plate) curved\b/i.test(name) ||
+    /^brick curved\b.*\bcurved top\b/i.test(name) || /^technic tooth\b/i.test(name);
 }
 function isBowBrick(name: string): boolean {
   return /\bbow\b/i.test(name) && /brick|arch|curved|slope/i.test(name) &&

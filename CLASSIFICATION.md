@@ -124,3 +124,26 @@ plates, gearbox/technic tooth, tool (no comma) pieces. Remaining
 cross-check misses are documented physical exceptions: Duplo/Modulex
 grid, minifig helmet hinges, turntable gear sections. Regression
 tests: `sec91:` in test-v3.mjs, `audit91:` in test-transform.mjs.
+
+## v3.92 — nameless-lot audit round 3 (Dec 17, 2026)
+
+Joseph's live catch: 6091, 4287b, 41669 not under Sloped. Root
+cause: the baked 8961-1 inventory (139 lots) and old cached imports
+carry NO name field, so description-first classification had nothing
+to describe — stored cat/dim both said Small pieces (6091 dim even
+wrong: "1 x 1", it is Brick Curved 1 x 2 x 1 1/3 with Curved Top;
+41669 is Technic Tooth 1 x 3, a sloped wedge). 4287b explicit
+section existed in v3.91, so a still-open tab on v3.90 (reported
+minutes after the v3.91 push) or a part-colour id form explains it;
+both are now covered regardless.
+
+Fix (custom code): PART_NAME_FALLBACK (catalog names for baked-set
+parts) feeds describePart when a lot is nameless; SLOPE_PARTS is a
+catalog-wide ID set (1,594 parts whose Rebrickable name is a
+slope/curved-top/bow/wedge/technic-tooth shape, print/minifig
+exceptions excluded) guaranteeing Sloped Bricks membership in every
+surface (main filter, dropdown counts, build filter — all sectionsOf)
+even with nameless/stale data; slopeShape now includes curved-top
+arch bricks and Technic Tooth; partNumOf handles part-colour and
+bare-part id forms. Regression tests: sec92: in test-v3.mjs using
+the exact baked lots.

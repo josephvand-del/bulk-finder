@@ -95,7 +95,7 @@ check("bow rule: any bow brick -> Sloped Bricks (not just 61678)", byId["999981-
 check("gear rule: any gear -> Technic Bricks (not just 3648)", byId["322701-32270-Black"]?.cat, "Technic Bricks");
 check("Technic Gears category -> Technic Bricks (name has no 'gear')", byId["999971-99997-Black"]?.cat, "Technic Bricks");
 check("pin connector 62462 -> Small pieces", byId["4526982-62462-Black"]?.cat, "Small pieces");
-check("tooth 41669 -> Small pieces (not Bionicle)", byId["4281515-41669-Bright_Orange"]?.cat, "Small pieces");
+check("audit92: tooth 41669 -> Sloped Bricks (Joseph round 3; app also Small via width)", byId["4281515-41669-Bright_Orange"]?.cat, "Sloped Bricks");
 check("antenna 73587 -> Small pieces (explicit, beats Bricks Special)", byId["73737-73587-White"]?.cat, "Small pieces");
 check("bush rule: any Technic Bushes -> Small pieces (not just 6590)", byId["999961-99996-Black"]?.cat, "Small pieces");
 check("connector rule: any Technic Connectors -> Small pieces (not just 62462)", byId["999951-99995-Black"]?.cat, "Small pieces");

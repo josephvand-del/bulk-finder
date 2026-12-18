@@ -379,7 +379,7 @@ async function main() {
 
   // v3.1 type merges: the dropdown is built from the real app code.
   sandbox.rebuildTypeSelect();
-  check("types: v3.88 dropdown every cat own place", sandbox.document.getElementById("typeSelect").children.map((o) => o.value), ["all","Small pieces","Bricks","2 studs wide","Plates","Technic","Sloped Bricks","Minifig / Accessories","Technic Axles","Wheels and Tyres","Miscellaneous","Technic Beams","Technic Bricks","Bricks Curved","Bars, Ladders and Fences","Plates Special","Technic Special","Windows and Doors","Flags, Banners and Signs","Plates Round Curved and Dishes","Technic Steering, Suspension and Engine","Transportation - Land","Bricks Round and Cones","Hinges, Arms and Turntables","Stickers","String, Bands and Reels"]);
+  check("types: v3.88 dropdown every cat own place", sandbox.document.getElementById("typeSelect").children.map((o) => o.value), ["all","Small pieces","Bricks","Plates","Technic","2 studs wide","Sloped Bricks","Technic Bricks","Minifig / Accessories","Technic Axles","Plates Special","Wheels and Tyres","Bricks Curved","Bars, Ladders and Fences","Miscellaneous","Technic Beams","Technic Pins / Bushes","Plates Round Curved and Dishes","Rock","Technic Connectors","Bricks Round and Cones","Hinges, Arms and Turntables","Technic Special","Transportation - Land","Windows and Doors","Bricks Wedged","Flags, Banners and Signs","Technic Steering, Suspension and Engine","Plants & Trees","Stickers","String, Bands and Reels"]);
   check("types: Minifig / Accessories never folds", sandbox.displayCat({ setKey: "8961-1", cat: "Minifig / Accessories" }), "Minifig / Accessories");
   check("types: 2-lot raw cat keeps its section", sandbox.displayCat({ setKey: "8961-1", cat: "Technic Special" }), "Technic Special");
   const catOf = (design) => sandbox.items.find((it) => it.id.split("-")[1] === design).cat;
@@ -486,6 +486,24 @@ async function main() {
     sec({id:"x-2377-Black",cat:"Small pieces",dim:"",name:"Window 1 x 2 x 2 Plane"}).includes("Windows and Doors"), true);
   check("sec91: describePart head description",
     sandbox.describePart({id:"x-61678-Black",cat:"Small pieces",name:"Brick Curved 4 x 1 No Studs"}).desc, "brick curved");
+  // v3.92 round 3 (Joseph: 6091, 4287b, 41669 under Sloped) — exact
+  // baked 8961 lots: NO name field, stale cat/dim, every surface uses
+  // sectionsOf (main filter, dropdown counts, build filter).
+  check("sec92: baked 6091 nameless is Sloped+Curved+Small",
+    sec({id:"4212446-6091-Bright_Yellowish_Green",cat:"Small pieces",dim:"1 × 1 studs"}).sort(),
+    ["Bricks","Bricks Curved","Sloped Bricks","Small pieces"]);
+  check("sec92: baked 41669 nameless technic tooth is Sloped+Small",
+    sec({id:"4281515-41669-Bright_Orange",cat:"Small pieces",dim:"3 studs long"}).includes("Sloped Bricks"), true);
+  check("sec92: 4287b nameless stale cat is Sloped",
+    sec({id:"x-4287b-Black",cat:"Small pieces",dim:"3 × 1 studs"}).includes("Sloped Bricks"), true);
+  check("sec92: 4287 (no suffix) nameless is Sloped",
+    sec({id:"x-4287-Black",cat:"Small pieces",dim:""}).includes("Sloped Bricks"), true);
+  check("sec92: part-colour id form resolves part number",
+    sandbox.partNumOf({id:"4287b-Black"}), "4287b");
+  check("sec92: slope catalog ID nameless is Sloped (54200 cheese slope)",
+    sec({id:"x-54200-Black",cat:"Miscellaneous",dim:""}).includes("Sloped Bricks"), true);
+  check("sec92: minifig sloped legs still not Sloped via ID set",
+    sec({id:"x-18386c00-Black",cat:"Minifig / Accessories",dim:"",name:"Legs and Hips with Black Sloped Extensions"}).includes("Sloped Bricks"), false);
 
   // Pure helpers.
   check("normalize: bare number gets -1", sandbox.normalizeSetNumInput("10294"), "10294-1");
@@ -1631,7 +1649,7 @@ async function main() {
   const buildTypeSel = () => sandbox.buildTypeSelectEl;
   const buildRowCount = () => [...sandbox.buildPanel.children].filter((c) => c.className.indexOf("build-row") === 0).length;
   check("buildfilter: colour options", buildColourSel().children.map((o) => o.value), ["all", "Black", "Dark Grey", "Light Grey", "White", "Clear", "Blue", "Yellow", "Lime Green", "Orange", "Trans-Red", "Red", "Trans-Orange", "Trans-Blue", "Trans-Green", "Trans-Brown", "Tan"]);
-  check("buildfilter: type options", buildTypeSel().children.map((o) => o.value), ["all", "Bricks", "2 studs wide", "Small pieces", "Plates", "Technic Axles", "Technic", "Technic Bricks", "Miscellaneous", "Sloped Bricks", "Bricks Curved", "Wheels and Tyres", "Technic Special", "Minifig / Accessories", "Technic Beams", "Bars, Ladders and Fences", "String, Bands and Reels", "Plates Special", "Technic Steering, Suspension and Engine", "Flags, Banners and Signs", "Windows and Doors", "Plates Round Curved and Dishes", "Transportation - Land", "Bricks Round and Cones", "Stickers", "Hinges, Arms and Turntables"]);
+  check("buildfilter: type options", buildTypeSel().children.map((o) => o.value), ["all", "Bricks", "2 studs wide", "Small pieces", "Technic", "Technic Pins / Bushes", "Plates", "Plates Round Curved and Dishes", "Plates Special", "Bars, Ladders and Fences", "Technic Axles", "Technic Connectors", "Hinges, Arms and Turntables", "Sloped Bricks", "Miscellaneous", "Bricks Curved", "Bricks Wedged", "Wheels and Tyres", "Technic Bricks", "Technic Special", "Minifig / Accessories", "Technic Beams", "Transportation - Land", "String, Bands and Reels", "Technic Steering, Suspension and Engine", "Bricks Round and Cones", "Flags, Banners and Signs", "Windows and Doors", "Plants & Trees", "Rock", "Stickers"]);
   check("buildfilter: all rows at first", buildRowCount(), 139);
   buildColourSel().value = "Black";
   buildColourSel().listeners.change[0]();
@@ -1639,7 +1657,7 @@ async function main() {
   check("buildfilter: colour selection sticks", sandbox.buildColourFilter, "Black");
   buildTypeSel().value = "Small pieces";
   buildTypeSel().listeners.change[0]();
-  check("buildfilter: Black + Small pieces shows 14 lots (v3.90 multi-section)", buildRowCount(), 14);
+  check("buildfilter: Black + Small pieces shows 15 lots (v3.92 nameless-name fallback)", buildRowCount(), 15);
   buildTypeSel().value = "Wheels and Tyres";
   buildTypeSel().listeners.change[0]();
   buildColourSel().value = "Tan";
@@ -1649,10 +1667,10 @@ async function main() {
   buildTypeSel().listeners.change[0]();
   buildColourSel().value = "Black";
   buildColourSel().listeners.change[0]();
-  check("buildfilter: Black + Small pieces again shows 14 lots", buildRowCount(), 14);
+  check("buildfilter: Black + Small pieces again shows 15 lots", buildRowCount(), 15);
   buildColourSel().value = "all";
   buildColourSel().listeners.change[0]();
-  check("buildfilter: Small pieces alone shows 71 lots (v3.90 multi-section)", buildRowCount(), 71);
+  check("buildfilter: Small pieces alone shows 74 lots (v3.92 nameless-name fallback)", buildRowCount(), 74);
   buildTypeSel().value = "all";
   buildTypeSel().listeners.change[0]();
   check("buildfilter: back to all rows", buildRowCount(), 139);
@@ -3566,7 +3584,7 @@ async function main() {
   // v3.50: the sidebar footer shows the app version under Change
   // password, reading the same constant the header carries.
   check("version49: footer shows the app version", $("appVersion").textContent, "v" + sandbox.APP_VERSION);
-  check("version91: app version is 3.91", sandbox.APP_VERSION, "3.91");
+  check("version92: app version is 3.92", sandbox.APP_VERSION, "3.92");
   // Escape closes it the same way as X: back() first, hidden on popstate.
   const escBacksBefore = hist37.filter((c) => c[0] === "back").length;
   sandbox.document.listeners.keydown[0]({ key: "Escape" });
@@ -4765,14 +4783,14 @@ async function main() {
       .filter((c) => c.className.indexOf("build-row") === 0)
       .map((r) => r.children.find((c) => c.className === "build-row-text").children[0].textContent.replace("Part ", ""));
     check("order68: still, semi, covered, done", rowParts68(),
-      ["3020", "4162", "88072", "63868", "60470", "4032"]);
+      ["6141", "3020", "4162", "88072", "63868", "60470", "4032", "6087"]);
     check("order68: scroll spot kept on re-render", sandbox.buildPanel.scrollTop, 123);
     // Toggle off: covered/semi collapse into still-looking (original
     // order among Need>0), done still at bottom, kinda data kept.
     sandbox.setKindaOn(false);
     sandbox.renderBuildPanel();
     check("order68: toggle off order", rowParts68(),
-      ["3020", "88072", "4162", "63868", "60470", "4032"]);
+      ["6141", "3020", "88072", "4162", "63868", "60470", "4032", "6087"]);
     check("order68: toggle off keeps kinda data", sandbox.rawKindaOfLot(lot68("88072")), 2);
     sandbox.setKindaOn(true);
     sandbox.buildTypeFilter = "all"; sandbox.buildColourFilter = "all";
