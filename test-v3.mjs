@@ -379,7 +379,7 @@ async function main() {
 
   // v3.1 type merges: the dropdown is built from the real app code.
   sandbox.rebuildTypeSelect();
-  check("types: v3.88 dropdown every cat own place", sandbox.document.getElementById("typeSelect").children.map((o) => o.value), ["all","Small pieces","Plates","Bricks","Sloped Bricks","Minifig / Accessories","Technic Axles","Wheels and Tyres","Miscellaneous","Technic Beams","Technic Bricks","Plates Special","Technic Special","Bars, Ladders and Fences","Windows and Doors","Bricks Curved","Flags, Banners and Signs","Plates Round Curved and Dishes","Technic Steering, Suspension and Engine","Transportation - Land","Bricks Round and Cones","Hinges, Arms and Turntables","Stickers","String, Bands and Reels"]);
+  check("types: v3.88 dropdown every cat own place", sandbox.document.getElementById("typeSelect").children.map((o) => o.value), ["all","Small pieces","Bricks","Plates","2 studs wide","Technic","Sloped Bricks","Minifig / Accessories","Technic Axles","Wheels and Tyres","Miscellaneous","Technic Beams","Technic Bricks","Plates Special","Technic Special","Bars, Ladders and Fences","Windows and Doors","Bricks Curved","Flags, Banners and Signs","Plates Round Curved and Dishes","Technic Steering, Suspension and Engine","Transportation - Land","Bricks Round and Cones","Hinges, Arms and Turntables","Stickers","String, Bands and Reels"]);
   check("types: Minifig / Accessories never folds", sandbox.displayCat({ setKey: "8961-1", cat: "Minifig / Accessories" }), "Minifig / Accessories");
   check("types: 2-lot raw cat keeps its section", sandbox.displayCat({ setKey: "8961-1", cat: "Technic Special" }), "Technic Special");
   const catOf = (design) => sandbox.items.find((it) => it.id.split("-")[1] === design).cat;
@@ -387,6 +387,35 @@ async function main() {
   check("types: rock monster 64786 is Minifig / Accessories", catOf("64786"), "Minifig / Accessories");
   check("types: bow brick 61678 is Sloped Bricks", catOf("61678"), "Sloped Bricks");
   check("types: no Random / Minifigs / Technic Pins left", sandbox.items.some((it) => ["Random", "Minifigs", "Minifig Accessories", "Technic Pins", "Technic Bushes"].includes(it.cat)), false);
+  // v3.89 multi-section membership
+  const sec = (it) => sandbox.sectionsOf(it);
+  check("sec89: 1x2 Technic brick in Small+Technic Bricks+Bricks+Technic",
+    sec({id:"x-3700-Black",cat:"Technic Bricks",dim:"1 \u00d7 2 studs",name:"Technic Brick 1 x 2 with Hole"}).sort(),
+    ["Bricks","Small pieces","Technic","Technic Bricks"]);
+  check("sec89: 2x2 plate in 2-stud+Plates",
+    sec({id:"x-3022-Black",cat:"Plates",dim:"2 \u00d7 2 studs",name:"Plate 2 x 2"}).sort(),
+    ["2 studs wide","Plates"]);
+  check("sec89: 1x4 plate Small+Plates",
+    sec({id:"x-3710-Black",cat:"Plates",dim:"1 \u00d7 4 studs",name:"Plate 1 x 4"}).sort(),
+    ["Plates","Small pieces"]);
+  check("sec89: Technic beam 1x7 Small+Technic Beams+Technic",
+    sec({id:"x-32524-Black",cat:"Technic Beams",dim:"",name:"Technic Beam 1 x 7 Thick"}).sort(),
+    ["Small pieces","Technic","Technic Beams"]);
+  check("sec89: axle Small", sec({id:"x-3708-Black",cat:"Technic Axles",dim:"12 studs long",name:"Technic Axle 12"}).includes("Small pieces"), true);
+  check("sec89: 16-tooth gear 2 studs wide", sec({id:"x-94925-Black",cat:"Technic Special",dim:"",name:"Technic Gear 16 Tooth"}).includes("2 studs wide"), true);
+  check("sec89: 24-tooth gear 2 studs wide", sec({id:"x-3648-Black",cat:"Technic Special",dim:"",name:"Technic Gear 24 Tooth"}).includes("2 studs wide"), true);
+  check("sec89: 8-tooth gear Small", sec({id:"x-3647-Black",cat:"Technic Special",dim:"",name:"Technic Gear 8 Tooth"}).includes("Small pieces"), true);
+  check("sec89: bevel gear 12 Small", sec({id:"x-6589-Black",cat:"Technic Special",dim:"",name:"Technic Gear 12 Tooth Bevel"}).includes("Small pieces"), true);
+  check("sec89: 2x4 brick 2-stud+Bricks, not Small",
+    sec({id:"x-3001-Black",cat:"Bricks",dim:"2 \u00d7 4 studs",name:"Brick 2 x 4"}).sort(), ["2 studs wide","Bricks"]);
+  check("sec89: unknown width no width section",
+    sec({id:"x-9999-Black",cat:"Miscellaneous",dim:"",name:"Mystery Part"}), ["Miscellaneous"]);
+  // update propagation: same lot object across sections
+  const propLot = sandbox.items.find((it) => sandbox.sectionsOf(it).length > 1 && sandbox.remOf(it) > 1);
+  const beforeRem = sandbox.remOf(propLot);
+  sandbox.changeRemaining(propLot, -1);
+  check("sec89: update in one section shows in all (same lot)", sandbox.remOf(propLot), beforeRem - 1);
+  sandbox.changeRemaining(propLot, 1);
 
   // Pure helpers.
   check("normalize: bare number gets -1", sandbox.normalizeSetNumInput("10294"), "10294-1");
@@ -876,7 +905,7 @@ async function main() {
   check("fold: two lots left in Plates keeps its section", sandbox.displayCat(sandbox.items.find((it) => it.cat === "Plates" && sandbox.remOf(it) > 0)), "Plates");
   check("fold: Bricks fully open keeps its section", sandbox.displayCat(sandbox.items.find((it) => it.cat === "Bricks")), "Bricks");
   const typeVals = $("typeSelect").children.map((o) => o.value);
-  check("dropdown: fully found categories get no entry", ["Small pieces", "Technic Axles", "Technic Bricks", "Technic Pins / Bushes"].some((c) => typeVals.includes(c)), false);
+  check("dropdown: fully found raw categories get no entry (v3.89 Small stays via other 1-wide lots)", ["Technic Axles", "Technic Bricks", "Technic Pins / Bushes"].some((c) => typeVals.includes(c)), false);
   check("dropdown: Wheels and Tyres keeps entry (v3.88)", typeVals.includes("Wheels and Tyres"), true);
   check("dropdown: Windows and Doors still listed", typeVals.includes("Windows and Doors"), true);
   check("dropdown: no type shows 0 left", $("typeSelect").children.map((o) => o.textContent).some((t) => t.indexOf(" 0 left") >= 0), false);
@@ -3467,7 +3496,7 @@ async function main() {
   // v3.50: the sidebar footer shows the app version under Change
   // password, reading the same constant the header carries.
   check("version49: footer shows the app version", $("appVersion").textContent, "v" + sandbox.APP_VERSION);
-  check("version88: app version is 3.88", sandbox.APP_VERSION, "3.88");
+  check("version89: app version is 3.89", sandbox.APP_VERSION, "3.89");
   // Escape closes it the same way as X: back() first, hidden on popstate.
   const escBacksBefore = hist37.filter((c) => c[0] === "back").length;
   sandbox.document.listeners.keydown[0]({ key: "Escape" });

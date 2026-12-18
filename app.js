@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '3.88';
+var APP_VERSION = '3.89';
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -247,6 +247,50 @@ function displayCat(item) {
   // vanish from their type filter (Joseph's red 2x4 plate under
   // Plates), so no folding: Plates is always Plates.
   return itemCat(item);
+}
+
+/* v3.89 — multi-section membership (Joseph, Dec 17): a piece appears
+ * in EVERY section it plausibly belongs to, so he never digs through
+ * sections to find one piece. 'Small pieces' = anything 1 stud wide
+ * or attaching to 1 stud (incl. Technic pieces 1-wide at the bottom
+ * even if 2+ long: beams, axles, pins, bars, 1xN plates/bricks).
+ * NEW '2 studs wide' = anything 2 studs wide (2xN). Diameter counts
+ * as width for round parts: gears (8/12-tooth ~1 wide -> Small;
+ * 16/24-tooth ~2 wide -> 2 studs wide, per Joseph), wheels,
+ * turntables. Family umbrellas: Plates/Bricks/Technic families also appear
+ * under Plates/Bricks/Technic. Filter/display only — lots are the
+ * same objects, so updating in one section updates everywhere. */
+var ONE_WIDE_CATS = { 'Technic Axles':1, 'Technic Beams':1, 'Technic Pins / Bushes':1,
+  'Technic Connectors':1, 'Bars, Ladders and Fences':1 };
+function studWidth(item) {
+  var t = String((item && item.dim) || '') + ' ' + String((item && item.name) || '');
+  var g = t.match(/(\d+)\s*[- ]?tooth/i) || t.match(/gear[^0-9]*(\d+)\s*t\b/i);
+  if (g) { var teeth = parseInt(g[1], 10);
+    if (teeth <= 12) return 1;
+    if (teeth <= 24) return 2;
+    return Math.round(teeth / 8); }
+  var m = t.match(/(\d+(?:\.\d+)?)\s*[×x]\s*(\d+(?:\.\d+)?)/i);
+  if (m) return Math.min(parseFloat(m[1]), parseFloat(m[2]));
+  var d = t.match(/(\d+(?:\.\d+)?)\s*(?:studs?\s+)?diameter/i) || t.match(/diameter\s*(\d+(?:\.\d+)?)/i);
+  if (d) return Math.round(parseFloat(d[1]));
+  if (/studs?\s+long/i.test(t) || /\baxle\b/i.test(t) || /\bbar\b[^0-9]*\d+\s*L\b/i.test(t)) return 1;
+  if (/single stud|1 stud\b|one stud/i.test(t)) return 1;
+  if (item && ONE_WIDE_CATS[item.cat]) return 1;
+  return null; // unknown: conservative, no width section
+}
+function sectionsOf(item) {
+  var out = [], seen = {};
+  function add(c) { if (c && !seen[c]) { seen[c] = 1; out.push(c); } }
+  var base = displayCat(item);
+  add(base);
+  if (/^Plates/.test(base)) add('Plates');
+  if (/Bricks/.test(base)) add('Bricks');
+  if (/^Technic/.test(base)) add('Technic');
+  if (/^Minifig/.test(base)) add('Minifig / Accessories');
+  var w = studWidth(item);
+  if (w === 1) add('Small pieces');
+  if (w === 2) add('2 studs wide');
+  return out;
 }
 
 /* Piece number = the LEGO design ID (middle segment of the lot id,
@@ -2990,7 +3034,7 @@ function statusMatches(item) {
 function cardMatches(item) {
   if (!statusMatches(item)) return false;
   if (colourFilter !== 'all' && familyOf(item) !== colourFilter) return false;
-  if (typeFilter !== 'all' && displayCat(item) !== typeFilter) return false;
+  if (typeFilter !== 'all' && sectionsOf(item).indexOf(typeFilter) < 0) return false;
   return true;
 }
 
@@ -3065,9 +3109,10 @@ function rebuildTypeSelect() {
   viewList().forEach(function (it) {
     var rem = remOf(it);
     var n = statusFilter === 'done' ? it.qty - rem : statusFilter === 'all' ? it.qty : rem;
-    var c = displayCat(it);
-    catLeft[c] = (catLeft[c] || 0) + n;
-    if (it.qty > 0) catExists[c] = true;
+    sectionsOf(it).forEach(function (c) {
+      catLeft[c] = (catLeft[c] || 0) + n;
+      if (it.qty > 0) catExists[c] = true;
+    });
   });
   // A category with nothing left to find gets no entry at all.
   var cats = Object.keys(catLeft).filter(function (c) { return catLeft[c] > 0; }).sort(function (a, b) {
