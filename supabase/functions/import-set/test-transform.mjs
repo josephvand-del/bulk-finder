@@ -137,6 +137,9 @@ const AUDIT_PARTS = [
   { part: { part_num: "50862", name: "Wheel Centre 15 x 6 City Motorcycle with Stub Axles", part_cat_id: 8 }, color: { name: "Black" }, quantity: 1, is_spare: false, element_id: "a8" },
   { part: { part_num: "2335", name: "Flag 2 x 2 Square", part_cat_id: 17 }, color: { name: "White" }, quantity: 1, is_spare: false, element_id: "a9" },
   { part: { part_num: "2621", name: "Wedge Plate 9 x 10 Boat Bow", part_cat_id: 10 }, color: { name: "Black" }, quantity: 1, is_spare: false, element_id: "a10" },
+  { part: { part_num: "61678", name: "Brick Curved 4 x 1 No Studs", part_cat_id: 18 }, color: { name: "Black" }, quantity: 1, is_spare: false, element_id: "a11" },
+  { part: { part_num: "4287b", name: "Brick Sloped Inverted 34° 3 x 1 with Internal Stopper", part_cat_id: 18 }, color: { name: "Black" }, quantity: 1, is_spare: false, element_id: "a12" },
+  { part: { part_num: "93604", name: "Slope Curved 4 x 1", part_cat_id: 18 }, color: { name: "Black" }, quantity: 1, is_spare: false, element_id: "a13" },
 ];
 const auditInv = transformSet(META, AUDIT_PARTS, AUDIT_CATS);
 const auditByPart = {};
@@ -151,6 +154,9 @@ check("audit90: Tyre 21 x 6 dim is mm", auditByPart["50861"]?.dim, "Ø21 mm");
 check("audit90: Wheel Centre 15 x 6 dim is mm", auditByPart["50862"]?.dim, "Ø15 mm");
 check("audit90: Flag 2x2 no stud dim", auditByPart["2335"]?.dim, "");
 check("audit90: wedge plate boat bow not Sloped", auditByPart["2621"]?.cat, "Plates Wedged");
+check("audit91: 61678 curved no-stud is Sloped", auditByPart["61678"]?.cat, "Sloped Bricks");
+check("audit91: 4287b inverted slope is Sloped", auditByPart["4287b"]?.cat, "Sloped Bricks");
+check("audit91: Slope Curved is Sloped", auditByPart["93604"]?.cat, "Sloped Bricks");
 
 console.log(failures === 0 ? "\nALL PASS" : "\n" + failures + " FAILURES");
 process.exit(failures === 0 ? 0 : 1);

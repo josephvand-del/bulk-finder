@@ -379,7 +379,7 @@ async function main() {
 
   // v3.1 type merges: the dropdown is built from the real app code.
   sandbox.rebuildTypeSelect();
-  check("types: v3.88 dropdown every cat own place", sandbox.document.getElementById("typeSelect").children.map((o) => o.value), ["all","Small pieces","Bricks","2 studs wide","Plates","Technic","Sloped Bricks","Minifig / Accessories","Technic Axles","Wheels and Tyres","Miscellaneous","Technic Beams","Technic Bricks","Plates Special","Technic Special","Bars, Ladders and Fences","Windows and Doors","Bricks Curved","Flags, Banners and Signs","Plates Round Curved and Dishes","Technic Steering, Suspension and Engine","Transportation - Land","Bricks Round and Cones","Hinges, Arms and Turntables","Stickers","String, Bands and Reels"]);
+  check("types: v3.88 dropdown every cat own place", sandbox.document.getElementById("typeSelect").children.map((o) => o.value), ["all","Small pieces","Bricks","2 studs wide","Plates","Technic","Sloped Bricks","Minifig / Accessories","Technic Axles","Wheels and Tyres","Miscellaneous","Technic Beams","Technic Bricks","Bricks Curved","Bars, Ladders and Fences","Plates Special","Technic Special","Windows and Doors","Flags, Banners and Signs","Plates Round Curved and Dishes","Technic Steering, Suspension and Engine","Transportation - Land","Bricks Round and Cones","Hinges, Arms and Turntables","Stickers","String, Bands and Reels"]);
   check("types: Minifig / Accessories never folds", sandbox.displayCat({ setKey: "8961-1", cat: "Minifig / Accessories" }), "Minifig / Accessories");
   check("types: 2-lot raw cat keeps its section", sandbox.displayCat({ setKey: "8961-1", cat: "Technic Special" }), "Technic Special");
   const catOf = (design) => sandbox.items.find((it) => it.id.split("-")[1] === design).cat;
@@ -448,6 +448,44 @@ async function main() {
   check("sec90: axle hole is not Technic Axles", sec({id:"x-3941-Black",cat:"Bricks Round and Cones",dim:"",name:"Brick Round 2 x 2 with Axle Hole"}).includes("Technic Axles"), false);
   check("sec90: Duplo gear no width section", w90({id:"x-26832-Black",cat:"Duplo, Quatro and Primo",dim:"",name:"Duplo Gear 4 x 4, 8 Tooth"}), null);
   check("sec90: rigid hose Small+Tubes", sec({id:"x-75c10-Black",cat:"Tubes and Hoses",dim:"",name:"Hose, Rigid 3mm D. 10L"}).sort(), ["Small pieces","Tubes and Hoses"]);
+  // v3.91 description-first audit regressions (Joseph's live catch:
+  // 4287b + 61678 in Small pieces but not Sloped pieces)
+  check("sec91: 61678 curved no-stud brick is Sloped+Curved+Small",
+    sec({id:"x-61678-Black",cat:"Small pieces",dim:"4 × 1 studs",name:"Brick Curved 4 x 1 No Studs"}).sort(),
+    ["Bricks","Bricks Curved","Sloped Bricks","Small pieces"]);
+  check("sec91: 4287b inverted slope is Sloped+Small",
+    sec({id:"x-4287b-Black",cat:"Small pieces",dim:"3 × 1 studs",name:"Brick Sloped Inverted 34° 3 x 1 with Internal Stopper"}).sort(),
+    ["Bricks","Sloped Bricks","Small pieces"]);
+  check("sec91: Slope Curved name (no brick word) is Sloped",
+    sec({id:"x-93604-Black",cat:"Small pieces",dim:"",name:"Slope Curved 4 x 1"}).includes("Sloped Bricks"), true);
+  check("sec91: plain Slope 45 2x1 is Sloped",
+    sec({id:"x-3040-Black",cat:"Small pieces",dim:"",name:"Slope 45 2 x 1"}).sort(),
+    ["Sloped Bricks","Small pieces"]);
+  check("sec91: nameless 61678 still Sloped (explicit call)",
+    sec({id:"x-61678-Black",cat:"Small pieces",dim:"4 × 1 studs",name:""}).includes("Sloped Bricks"), true);
+  check("sec91: minifig sloped legs not Sloped",
+    sec({id:"x-18386c00-Black",cat:"Minifig / Accessories",dim:"",name:"Legs and Hips with Black Sloped Extensions"}).includes("Sloped Bricks"), false);
+  check("sec91: technic connector in Technic Connectors",
+    sec({id:"x-10197-Black",cat:"Small pieces",dim:"",name:"Technic Pin Connector Hub with 2 Perpendicular Axles"}).includes("Technic Connectors"), true);
+  check("sec91: technic pin in Pins/Bushes+Small",
+    sec({id:"x-2780-Black",cat:"Technic Pins",dim:"",name:"Technic Pin with Friction Ridges"}).includes("Technic Pins / Bushes"), true);
+  check("sec91: axle with stop in Technic Axles",
+    sec({id:"x-15462-Black",cat:"Technic Special",dim:"",name:"Technic Axle 5 with Stop"}).includes("Technic Axles"), true);
+  check("sec91: clip plate in Bars",
+    sec({id:"x-4085-Black",cat:"Plates Special",dim:"",name:"Plate Special 1 x 2 with Clip Vertical"}).includes("Bars, Ladders and Fences"), true);
+  check("sec91: plant with clip stays plant, not Bars",
+    sec({id:"x-10884-Black",cat:"Plants & Trees",dim:"",name:"Plant, Leaves 6 x 5 Swordleaf with Clip"}).includes("Bars, Ladders and Fences"), false);
+  check("sec91: hinge brick is Bricks+Hinges",
+    sec({id:"x-30364-Black",cat:"Hinges, Arms and Turntables",dim:"",name:"Hinge Brick 1 x 2 Locking with 1 Finger"}).sort(),
+    ["Bricks","Hinges, Arms and Turntables","Small pieces"]);
+  check("sec91: mudguard in Transportation - Land",
+    sec({id:"x-50745-Black",cat:"Miscellaneous",dim:"",name:"Wheel Arch, Mudguard 4 x 2 1/2 x 2"}).includes("Transportation - Land"), true);
+  check("sec91: bracket in Plates Special",
+    sec({id:"x-10201-Black",cat:"Small pieces",dim:"",name:"Bracket 1 x 2 - 1 x 4"}).includes("Plates Special"), true);
+  check("sec91: window stale cat rescued",
+    sec({id:"x-2377-Black",cat:"Small pieces",dim:"",name:"Window 1 x 2 x 2 Plane"}).includes("Windows and Doors"), true);
+  check("sec91: describePart head description",
+    sandbox.describePart({id:"x-61678-Black",cat:"Small pieces",name:"Brick Curved 4 x 1 No Studs"}).desc, "brick curved");
 
   // Pure helpers.
   check("normalize: bare number gets -1", sandbox.normalizeSetNumInput("10294"), "10294-1");
@@ -1593,7 +1631,7 @@ async function main() {
   const buildTypeSel = () => sandbox.buildTypeSelectEl;
   const buildRowCount = () => [...sandbox.buildPanel.children].filter((c) => c.className.indexOf("build-row") === 0).length;
   check("buildfilter: colour options", buildColourSel().children.map((o) => o.value), ["all", "Black", "Dark Grey", "Light Grey", "White", "Clear", "Blue", "Yellow", "Lime Green", "Orange", "Trans-Red", "Red", "Trans-Orange", "Trans-Blue", "Trans-Green", "Trans-Brown", "Tan"]);
-  check("buildfilter: type options", buildTypeSel().children.map((o) => o.value), ["all", "Bricks", "2 studs wide", "Small pieces", "Plates", "Technic Axles", "Technic", "Technic Bricks", "Miscellaneous", "Sloped Bricks", "Wheels and Tyres", "Technic Special", "Minifig / Accessories", "Technic Beams", "Bars, Ladders and Fences", "String, Bands and Reels", "Plates Special", "Technic Steering, Suspension and Engine", "Flags, Banners and Signs", "Windows and Doors", "Plates Round Curved and Dishes", "Bricks Curved", "Transportation - Land", "Bricks Round and Cones", "Stickers", "Hinges, Arms and Turntables"]);
+  check("buildfilter: type options", buildTypeSel().children.map((o) => o.value), ["all", "Bricks", "2 studs wide", "Small pieces", "Plates", "Technic Axles", "Technic", "Technic Bricks", "Miscellaneous", "Sloped Bricks", "Bricks Curved", "Wheels and Tyres", "Technic Special", "Minifig / Accessories", "Technic Beams", "Bars, Ladders and Fences", "String, Bands and Reels", "Plates Special", "Technic Steering, Suspension and Engine", "Flags, Banners and Signs", "Windows and Doors", "Plates Round Curved and Dishes", "Transportation - Land", "Bricks Round and Cones", "Stickers", "Hinges, Arms and Turntables"]);
   check("buildfilter: all rows at first", buildRowCount(), 139);
   buildColourSel().value = "Black";
   buildColourSel().listeners.change[0]();
@@ -3528,7 +3566,7 @@ async function main() {
   // v3.50: the sidebar footer shows the app version under Change
   // password, reading the same constant the header carries.
   check("version49: footer shows the app version", $("appVersion").textContent, "v" + sandbox.APP_VERSION);
-  check("version90: app version is 3.90", sandbox.APP_VERSION, "3.90");
+  check("version91: app version is 3.91", sandbox.APP_VERSION, "3.91");
   // Escape closes it the same way as X: back() first, hidden on popstate.
   const escBacksBefore = hist37.filter((c) => c[0] === "back").length;
   sandbox.document.listeners.keydown[0]({ key: "Escape" });

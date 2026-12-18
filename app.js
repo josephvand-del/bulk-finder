@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '3.90';
+var APP_VERSION = '3.91';
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -493,6 +493,7 @@ function studWidth(item) {
   if (/^plant\b/i.test(name) && !footprintOf(name)) return 1;
   if (/^(flame|lightning)\b/i.test(name) && !footprintOf(name)) return 1;
   if (/^lever\b/i.test(name) && !footprintOf(name)) return 1;
+  if (/^antenna\b/i.test(name) && !footprintOf(name)) return 1;
   if (/^rock\b.*(crystal|gem|jewel)/i.test(name)) return 1;
   if (/^(technic )?(ball joint|rotation joint)/i.test(name) || /universal joint|crankshaft|changeover catch|driving ring|pole reverser/i.test(name)) return 1;
   if (/^hose\b.*rigid|rigid.*hose/i.test(name)) return 1;
@@ -514,42 +515,136 @@ function studWidth(item) {
   if (cat === 'Technic Connectors' || cat === 'Small pieces') return 1;
   return null; // unknown: conservative, no width section
 }
+/* v3.91 — description-first classification (Joseph, Dec 17: "4287b
+ * 61678 in small pieces. Not in sloped pieces. Use some intelligence.
+ * Describe each piece and assign them to categories better.").
+ * Root cause: v3.90 added Sloped only when the name ALSO said
+ * brick/plate/tile, so "Slope Curved 4 x 1" and 61678 "Brick Curved
+ * 4 x 1 No Studs" (a curved slope / bow brick — no slope/bow word at
+ * all) never reached Sloped Bricks unless the stored cat already said
+ * so. Keyword-pair matching is the wrong shape: describePart reads
+ * the name as a physical description — head shape first ("Slope
+ * Inverted", "Brick Curved No Studs", "Plate Special with Clip",
+ * "Technic Pin Connector Hub"), then modifiers — and assigns every
+ * family that description belongs to: shape family + function family
+ * + umbrella, whatever the stored cat says. Exceptions are physical,
+ * not lexical: minifig legs with "sloped extensions" are legs, a
+ * plant leaf "with clip" is a plant, a flag's clip edge is a flag,
+ * Duplo/Modulex stay on their own grid. */
+var EXPLICIT_SECTIONS = {
+  // Joseph's standing part calls (mirrors EXPLICIT_CAT in the import
+  // transform) as guaranteed sections even when a lot is nameless or
+  // its stored cat is stale.
+  '61678': ['Sloped Bricks', 'Bricks Curved', 'Bricks'],
+  '4287b': ['Sloped Bricks', 'Bricks'],
+  '48169': ['Technic Bricks', 'Technic'], '48171': ['Technic Bricks', 'Technic'],
+  '3648': ['Technic Bricks', 'Technic'], '14185': ['Technic Bricks', 'Technic'],
+  '30385': ['Minifig / Accessories'], '64786': ['Minifig / Accessories'],
+  '73587': ['Small pieces', 'Bars, Ladders and Fences']
+};
+function describePart(item) {
+  var name = partNameOf(item);
+  var fam = [], seen = {};
+  function add(c) { if (c && !seen[c]) { seen[c] = 1; fam.push(c); } }
+  if (!name) return { desc: '', families: fam };
+  var n = name;
+  var otherGrid = /^(duplo|modulex)\b/i.test(n);
+  // Head shape: the first words say what the piece physically is.
+  var head = n.split(/\s+\d/)[0].toLowerCase();
+  var desc = head;
+  if (otherGrid) { add(/^duplo/i.test(n) ? 'Duplo, Quatro and Primo' : 'Modulex'); return { desc: desc, families: fam }; }
+  var minifigBody = /^(minifig|large figure|minidoll)\b/i.test(n) ||
+    /^(headwear|hair|helmet|hat|cap|hood|mask|visor)\b/i.test(n) ||
+    /^(legs and hips|torso)\b/i.test(n);
+  // --- Slope shape: an inclined/curved-top surface, however named.
+  // "Slope Curved/Inverted", "Brick Sloped", bow bricks, curved
+  // no-stud bricks (61678), curved tiles, roof/ramp pieces, wedge
+  // bricks. Not: minifig legs, prints (already stripped).
+  var slopeShape = !minifigBody && (
+    /\bslope[ds]?\b/i.test(n) || isBowBrick(n) ||
+    /^brick curved\b.*\bno studs\b/i.test(n) ||
+    /^(tile|plate) curved\b/i.test(n) ||
+    /\broof tile\b|^ramp\b/i.test(n) ||
+    /^brick wedged\b/i.test(n) || /^wedge brick\b/i.test(n));
+  if (slopeShape) add('Sloped Bricks');
+  // --- Brick / plate / tile bodies and their shape families.
+  if (/^brick\b/i.test(n)) add('Bricks');
+  if (/^(plate|tile|baseplate)\b/i.test(n)) add('Plates');
+  if (/^brick curved\b/i.test(n) || /^brick arch\b/i.test(n)) add('Bricks Curved');
+  if (/^brick wedged\b|^wedge brick\b/i.test(n)) add('Bricks Wedged');
+  if (/^wedge plate\b/i.test(n)) { add('Plates Wedged'); add('Plates'); }
+  if (/^wedge (tile|plate)\b/i.test(n)) add('Plates Wedged');
+  if (/^brick (round|arch)\b|^cone\b|^cylinder\b|^dome\b/i.test(n) && !minifigBody) add('Bricks Round and Cones');
+  if (/^(plate|tile) (round|oval)\b|^dish\b/i.test(n)) add('Plates Round Curved and Dishes');
+  if (/^plate special\b|^tile special\b/i.test(n)) add('Plates Special');
+  if (/^brick special\b/i.test(n)) add('Bricks');
+  if (/^bracket\b/i.test(n)) { add('Plates Special'); add('Plates'); }
+  if (/^(support|girder|crane)\b/i.test(n)) add('Supports, Girders and Cranes');
+  // --- Technic function families.
+  if (/^technic\b/i.test(n)) add('Technic');
+  if (/^technic panel\b/i.test(n)) { add('Technic Panels'); add('Panels'); }
+  else if (/\bpanel\b/i.test(n) && !minifigBody) add('Panels');
+  if (/^technic (beam|liftarm)\b|^liftarm\b/i.test(n)) add('Technic Beams');
+  if (/\bconnector\b/i.test(n) && /^technic\b/i.test(n)) add('Technic Connectors');
+  if (/^technic (pin|bush)\b/i.test(n) && !/connector (block|hub)/i.test(n)) add('Technic Pins / Bushes');
+  if (/\baxle\s+\d/i.test(n) && !/hose|hole|connector/i.test(n) && !/^duplo/i.test(n)) add('Technic Axles');
+  if (isTrueGear(n) || /sprocket|gearbox|splat gear/i.test(n) || /^technic tooth\b/i.test(n)) add('Technic Bricks');
+  if (/^pneumatic\b/i.test(n)) add('Pneumatics');
+  if (/^technic (steering|suspension|engine|shock|differential)/i.test(n) || /shock absorber/i.test(n)) add('Technic Steering, Suspension and Engine');
+  // --- Rolling / vehicle families.
+  if (/^(wheel|tyre|tire|hub)\b/i.test(n) && !/arch|mudguard|holder|cover/i.test(n)) add('Wheels and Tyres');
+  if (/mudguard|wheel arch/i.test(n)) add('Transportation - Land');
+  if (/^(vehicle|train|car|truck)\b/i.test(n)) add('Transportation - Land');
+  if (/^(boat|hull|ship|plane|helicopter|cockpit)\b/i.test(n)) add('Transportation - Sea and Air');
+  if (/^windscreen\b/i.test(n)) { add('Windscreens and Fuselage'); add('Windows and Doors'); }
+  if (/^(window|door|glass)\b/i.test(n)) add('Windows and Doors');
+  // --- Bars / clips / hinges: function pieces you grab or pivot on.
+  // A plate/tile/brick/bar whose job is its clip or bar belongs with
+  // Bars; a plant/flag/minifig part that merely has a clip does not.
+  if (/^(bar|ladder|fence|gate|antenna|lever)\b/i.test(n)) add('Bars, Ladders and Fences');
+  if (/^(plate|tile|brick|bar)\b.*\bwith (clip|bar handle|handle)\b/i.test(n)) add('Bars, Ladders and Fences');
+  if (/\bhinge\b|turntable/i.test(n) && !minifigBody) add('Hinges, Arms and Turntables');
+  if (/^arm\b/i.test(n) && !minifigBody) add('Hinges, Arms and Turntables');
+  // --- Living / scene families.
+  if (minifigBody || /^(equipment|weapon|tool\b|sports|musical|food|book|bag|ring|shield)\b/i.test(n)) add('Minifig / Accessories');
+  if (/^(animal|creature)\b/i.test(n)) add('Animals / Creatures');
+  if (/^(plant|flower|leaf|leaves|tree)\b/i.test(n)) add('Plants & Trees');
+  if (/^(flag|banner|sign)\b/i.test(n)) add('Flags, Banners and Signs');
+  if (/^rock\b/i.test(n)) add('Rock');
+  if (/^(flame|lightning|energy|wave|smoke|cloud|ghost)\b/i.test(n)) add('Energy Effects');
+  if (/^(projectile|launcher|cannon)\b/i.test(n)) add('Projectiles / Launchers');
+  if (/^(hose|tube)\b|pneumatic tube/i.test(n)) add('Tubes and Hoses');
+  if (/^(string|chain)\b|rubber band/i.test(n)) add('String, Bands and Reels');
+  if (/^sticker\b/i.test(n)) add('Stickers');
+  if (/^magnet\b/i.test(n)) add('Magnets and Holders');
+  if (/^(electric|motor|battery|receiver|control unit)\b/i.test(n)) add('Electronics');
+  if (/^(container|box|crate|bucket|barrel|chest)\b/i.test(n)) add('Miscellaneous');
+  // Compound heads: a hinge brick is a brick, a glass pane is a
+  // window, a steering wheel is a wheel, a ladder plate is a ladder.
+  if (/^hinge brick\b/i.test(n)) add('Bricks');
+  if (/^hinge (plate|tile)\b/i.test(n)) add('Plates');
+  if (/^glass\b/i.test(n)) add('Windows and Doors');
+  if (/^steering wheel\b/i.test(n)) { add('Wheels and Tyres'); add('Transportation - Land'); }
+  if (/\bwith ladder\b/i.test(n)) add('Bars, Ladders and Fences');
+  if (/^bar holder\b/i.test(n)) add('Bars, Ladders and Fences');
+  if (/^brick round corner\b/i.test(n)) add('Bricks Curved');
+  if (/^(wave|flame)\b/i.test(n)) add('Energy Effects');
+  return { desc: desc, families: fam };
+}
 function sectionsOf(item) {
   var out = [], seen = {};
   function add(c) { if (c && !seen[c]) { seen[c] = 1; out.push(c); } }
   var base = displayCat(item);
   add(base);
-  var name = partNameOf(item);
   if (/^Plates/.test(base)) add('Plates');
   if (/Bricks/.test(base)) add('Bricks');
   if (/^Technic/.test(base)) add('Technic');
   if (/^Minifig/.test(base)) add('Minifig / Accessories');
   if (/^Technic Panels/.test(base)) add('Panels');
-  if (/^Technic Beams/.test(base)) add('Technic Beams');
-  if (name) {
-    // Name-family multi-membership (v3.90): a piece shows in every
-    // family its name says it belongs to, whatever the stored cat.
-    if (/^brick\b/i.test(name)) add('Bricks');
-    if (/^(plate|tile|baseplate)\b/i.test(name)) add('Plates');
-    if (/sloped|slope/i.test(name) && /brick|plate|tile/i.test(name)) add('Sloped Bricks');
-    if (isBowBrick(name)) add('Sloped Bricks');
-    if (/^technic\b/i.test(name)) add('Technic');
-    if (/(beam|liftarm)/i.test(name) && /^technic/i.test(name)) add('Technic Beams');
-    if (/panel/i.test(name)) add('Panels');
-    if (/\baxle\s+\d+L\b/i.test(name) || /^technic axle$/i.test(name)) add('Technic Axles');
-    if (isTrueGear(name) || /^technic.*sprocket/i.test(name)) add('Technic Bricks');
-    if (/^(wheel|tyre|tire)\b/i.test(name)) add('Wheels and Tyres');
-    if (/hinge|turntable/i.test(name)) add('Hinges, Arms and Turntables');
-    if (/^minifig\b/i.test(name)) add('Minifig / Accessories');
-    if (/^wedge plate/i.test(name)) add('Plates Wedged');
-    if (/^brick wedged/i.test(name)) add('Bricks Wedged');
-    if (/^brick curved/i.test(name)) add('Bricks Curved');
-    if (/^brick (round|arch)|^cone|^cylinder/i.test(name)) add('Bricks Round and Cones');
-    if (/^plate (round|oval)|^dish/i.test(name)) add('Plates Round Curved and Dishes');
-    if (/^hose\b|pneumatic tube/i.test(name)) add('Tubes and Hoses');
-    if (/^animal|^creature/i.test(name)) add('Animals / Creatures');
-    if (/^plant|^flower/i.test(name)) add('Plants & Trees');
-  }
+  // Description families (v3.91): shape + function + umbrella from
+  // what the piece physically is, whatever the stored cat says.
+  describePart(item).families.forEach(add);
+  (EXPLICIT_SECTIONS[partNumOf(item)] || []).forEach(add);
   var w = studWidth(item);
   if (w === 1) add('Small pieces');
   if (w === 2) add('2 studs wide');

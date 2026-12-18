@@ -97,3 +97,30 @@ Bricks Special + Containers base category is Miscellaneous (but see
 rule 10); explicit overrides 48169/48171 Technic Bricks, 30385/64786
 Minifig, 61678 Sloped, 3648/14185 Technic Bricks, 64450/30663
 Miscellaneous, 73587 Small.
+
+## v3.91 — description-first audit round 2 (Dec 17, 2026)
+
+Joseph's live catch: 4287b and 61678 in Small pieces but not Sloped
+pieces. Root cause: v3.90 added Sloped only when the name also said
+brick/plate/tile; "Slope Curved 4 x 1" has none of those words, and
+61678 "Brick Curved 4 x 1 No Studs" is a curved slope/bow brick with
+no slope/bow word at all. Fix: `describePart` in app.js reads the
+name as a physical description (head shape + modifiers) and assigns
+shape family + function family + umbrella from that description,
+whatever the stored cat says; Joseph's explicit part calls are
+guaranteed sections even for nameless lots.
+
+Method: every unique part in his five sets (610) described and
+checked, plus catalog-wide (65,097) keyword->section cross-checks
+with stored cat both correct and deliberately stale. Miss classes
+found and fixed: curved/inverted/plain slopes without brick/plate/
+tile in the name; Technic connectors/pins never appearing in their
+own sections (base cat forced Small); "Axle 5 with Stop" missing
+Technic Axles (old rule demanded the L suffix); clip/bar-function
+plates missing Bars; brackets, mudguards/wheel arches, windows/
+doors/fences/antennas relying entirely on stored cat; hinge bricks/
+plates missing Bricks/Plates; steering wheels, glass panes, ladder
+plates, gearbox/technic tooth, tool (no comma) pieces. Remaining
+cross-check misses are documented physical exceptions: Duplo/Modulex
+grid, minifig helmet hinges, turntable gear sections. Regression
+tests: `sec91:` in test-v3.mjs, `audit91:` in test-transform.mjs.
