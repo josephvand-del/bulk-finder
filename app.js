@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '3.92';
+var APP_VERSION = '3.93';
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -902,6 +902,24 @@ function kindaSectionFor(item) {
   var st = kindaStateFor(item);
   if (st.kinda <= 0) return 'main';
   return st.covered ? 'covered' : 'semi';
+}
+// v3.93 — multi-set views integrate into ONE sorted list (Joseph,
+// Dec 18: with multiple sets + filters selected "it sorts it by set
+// and then layers the sets on top of each other instead of
+// integrating them together"). Root cause: the v3.67 kinda sections
+// partition the page into main / semi-covered / covered, each sorted
+// separately — and kinda placeholders live mostly in ONE set (8961-1),
+// so the page read as that set's sorted run layered under the other
+// sets' sorted run, sizes restarting at every banner. In a multi-set
+// view every non-parked card now sits in the one main list, sorted
+// once across all selected sets under the active filters; kinda state
+// still shows on the card (badge + amber ring). Find later stays its
+// own section — parking is explicit, not sorting. Single-set views
+// keep the v3.67 semi/covered sections exactly as before.
+function viewSectionFor(item) {
+  if (isBottomed(partKeyOf(item))) return 'bottom';
+  if (selectedKeys.length > 1) return 'main';
+  return kindaSectionFor(item);
 }
 // Build-list row order within each type > colour group (v3.68):
 // still looking (no kinda) 0, semi-covered 1, covered by kinda 2,
@@ -3966,7 +3984,7 @@ function renderSetView() {
       // v3.67: kinda cards sink below the main list into their own
       // sections — semi-covered first, fully covered at the bottom
       // of the kinda area, Find later last of all.
-      var sec = kindaSectionFor(it);
+      var sec = viewSectionFor(it);
       if (sec === 'semi') semi.push(it);
       else if (sec === 'covered') covered.push(it);
       else main.push(it);
@@ -4996,7 +5014,7 @@ function buildCard(item) {
   var rem = remOf(item);
   var card = el('article', 'card' + (rem === 0 ? ' done' : ''));
   card.dataset.key = cardKeyFor(item);
-  card.dataset.section = kindaSectionFor(item);
+  card.dataset.section = viewSectionFor(item);
   card._item = item;
   viewRenderedKeys[card.dataset.key] = true;
   if (kindaOn) {
@@ -5004,7 +5022,9 @@ function buildCard(item) {
     if (kst.covered) card.classList.add('kinda-covered');
     // v3.70: covered cards show the orange outline only — no bubble
     // (the section heading says it). Semi-covered keeps its fraction.
-    if (kst.kinda > 0 && !kst.covered) {
+    // v3.93: in a multi-set integrated list there is no covered
+    // heading, so covered cards carry their badge there.
+    if (kst.kinda > 0 && (!kst.covered || selectedKeys.length > 1)) {
       var badge = el('button', 'kinda-badge', kst.badge);
       badge.type = 'button';
       badge.disabled = true;
@@ -5434,7 +5454,7 @@ function updateOneCard(item) {
   if (!card) {
     // Not rendered yet: if it sits in a pending queue, move it to
     // the queue its kinda state now belongs in, in sort order.
-    var targetSec = kindaSectionFor(view);
+    var targetSec = viewSectionFor(view);
     SECTION_ORDER.forEach(function (sec) {
       var q = pendingFor(sec);
       for (var i = q.length - 1; i >= 0; i--) {
@@ -5481,7 +5501,9 @@ function updateOneCard(item) {
     var badge = card.querySelector('.kinda-badge');
     // v3.70: fraction bubble only while semi-covered; covered is
     // outline-only, so the bubble comes off when coverage completes.
-    if (kst.kinda > 0 && !kst.covered) {
+    // v3.93: multi-set integrated list has no covered heading, so
+    // the covered badge stays there.
+    if (kst.kinda > 0 && (!kst.covered || selectedKeys.length > 1)) {
       if (!badge) {
         badge = el('button', 'kinda-badge', kst.badge);
         badge.type = 'button';
@@ -5500,7 +5522,7 @@ function updateOneCard(item) {
   // waits ~2s so another tap can land first; each tap resets the
   // timer. Counts/badge/outline above already updated. A card
   // coming back into view shows at once.
-  var newSec = kindaSectionFor(view);
+  var newSec = viewSectionFor(view);
   var visible = cardVisibleInView(view);
   var hiddenNow = card.style.display === 'none';
   var needsMove = !bulkViewId &&
@@ -5531,7 +5553,7 @@ function applyCardPlacement(card, view) {
     card.style.display = 'none';
     pruneEmptySection(card.dataset.section);
   } else if (card.style.display === 'none') card.style.display = '';
-  var newSec = kindaSectionFor(view);
+  var newSec = viewSectionFor(view);
   if (card.dataset.section && card.dataset.section !== newSec && !bulkViewId) {
     var oldSec = card.dataset.section;
     card.dataset.section = newSec;

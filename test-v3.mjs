@@ -3584,7 +3584,7 @@ async function main() {
   // v3.50: the sidebar footer shows the app version under Change
   // password, reading the same constant the header carries.
   check("version49: footer shows the app version", $("appVersion").textContent, "v" + sandbox.APP_VERSION);
-  check("version92: app version is 3.92", sandbox.APP_VERSION, "3.92");
+  check("version93: app version is 3.93", sandbox.APP_VERSION, "3.93");
   // Escape closes it the same way as X: back() first, hidden on popstate.
   const escBacksBefore = hist37.filter((c) => c[0] === "back").length;
   sandbox.document.listeners.keydown[0]({ key: "Escape" });
@@ -5181,6 +5181,65 @@ async function main() {
     head78.children[2].listeners.click[0](); // X -> main screen
     check("head78: X closes popup", sandbox.scanAssignModal.hidden, true);
     check("head78: X closes scanner", sandbox.scanOverlay.hidden, true);
+  }
+
+  // v3.93 — multi-set integrated sorting (Joseph, Dec 18: multiple
+  // sets + multiple filters "sorts it by set and layers the sets on
+  // top of each other instead of integrating them together"). Root
+  // cause: kinda sections (main/semi/covered) each sorted separately,
+  // and kinda lives mostly in one set, so that set's sorted run sat
+  // layered under the others. Multi-set = ONE sorted list now;
+  // single-set keeps the kinda sections; Find later stays parked.
+  {
+    const kmap93 = {};
+    sandbox.getInventory("8961-1").items.forEach((it, i) => { if (i % 2 === 0) kmap93[it.id] = it.qty; });
+    sandbox.localStorage.setItem("bf:kinda:8961-1", JSON.stringify(kmap93));
+    sandbox.kindaBySet = {};
+    const drain93 = () => { let g = 0; while (sandbox.totalPending() > 0 && g++ < 60) sandbox.renderNextChunk(); };
+    const cards93 = () => {
+      const out = [];
+      const walk = (el) => { (el.children || []).forEach((c) => { if (c._item) out.push(c); walk(c); }); };
+      walk(doc.getElementById("setView"));
+      return out;
+    };
+    for (const [sort93, type93] of [["volAsc","all"],["volAsc","Small pieces"],["volDesc","all"],["needDesc","all"],["groupAsc","Small pieces"]]) {
+      sandbox.viewSort = sort93; sandbox.typeFilter = type93; sandbox.colourFilter = "all"; sandbox.statusFilter = "needed";
+      sandbox.setSelected(["8961-1", "10294-1"]);
+      drain93();
+      const cards = cards93();
+      const secs = [...new Set(cards.map((c) => c.dataset.section))];
+      check("sec93: multi-set " + sort93 + "/" + type93 + " one integrated section", secs, ["main"]);
+      if (sort93 === "volAsc" || sort93 === "volDesc") {
+        const vols = cards.map((c) => sandbox.cardVolume(c._item));
+        let inv = 0;
+        for (let i = 1; i < vols.length; i++) { if (sort93 === "volAsc" ? vols[i] < vols[i-1] : vols[i] > vols[i-1]) inv++; }
+        check("sec93: multi-set " + sort93 + "/" + type93 + " sizes never restart", inv, 0);
+      }
+      check("sec93: multi-set " + sort93 + "/" + type93 + " semi/covered queues empty",
+        [sandbox.semiPending.length, sandbox.coveredPending.length], [0, 0]);
+    }
+    // Covered badge visible in integrated list (no covered heading).
+    sandbox.viewSort = "volAsc"; sandbox.typeFilter = "all";
+    sandbox.setSelected(["8961-1", "10294-1"]);
+    drain93();
+    const coveredCard93 = cards93().find((c) => sandbox.kindaStateFor(c._item).covered);
+    check("sec93: covered card exists in integrated list", !!coveredCard93, true);
+    check("sec93: covered badge shown in integrated list",
+      !!(coveredCard93 && coveredCard93.children.find((n) => n.className && n.className.includes("kinda-badge"))), true);
+    // Single-set view keeps v3.67 kinda sections.
+    sandbox.setSelected(["8961-1"]);
+    drain93();
+    const singleSecs93 = [...new Set(cards93().map((c) => c.dataset.section))];
+    check("sec93: single-set keeps covered section", singleSecs93.includes("covered"), true);
+    // Find later still parks separately in multi-set.
+    const someCard93 = cards93()[0];
+    sandbox.setBottomed(sandbox.partKeyOf(someCard93._item), true);
+    sandbox.setSelected(["8961-1", "10294-1"]);
+    drain93();
+    const multiSecs93 = [...new Set(cards93().map((c) => c.dataset.section))].sort();
+    check("sec93: multi-set Find later still separate", multiSecs93, ["bottom", "main"]);
+    sandbox.setBottomed(sandbox.partKeyOf(someCard93._item), false);
+    sandbox.typeFilter = "all"; sandbox.viewSort = "volAsc";
   }
 
   invokeHandler = null;
