@@ -147,3 +147,23 @@ even with nameless/stale data; slopeShape now includes curved-top
 arch bricks and Technic Tooth; partNumOf handles part-colour and
 bare-part id forms. Regression tests: sec92: in test-v3.mjs using
 the exact baked lots.
+
+## Design invariants — set view (Joseph, Dec 18, 2026)
+
+Established page design; every change to this surface must list
+these in preflight and verify the look is maintained afterwards
+(v3.93 broke #1 while fixing multi-set sorting; v3.94 restored it):
+
+1. Three kinda sections, in order: still needed (main) →
+   SEMI-COVERED BY KINDA → COVERED BY KINDA, banners on the
+   kinda sections. Applies in single-set AND multi-set views.
+2. Within each section, all selected sets are integrated into one
+   merged sorted list (one card per like piece, active sort/filter
+   applied once) — never per-set runs layered inside a section.
+3. FIND LATER parked last, its own section, filtered like main.
+4. Badges: semi-covered cards carry the fraction bubble
+   (e.g. 2/5 kinda); covered cards are outline-only, no bubble —
+   the section heading says it.
+5. Counts honest and multi-membership: a piece appears in every
+   type section it belongs to; updating it anywhere updates
+   everywhere. Display changes never touch sync/storage/schema.

@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '3.93';
+var APP_VERSION = '3.94';
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -903,22 +903,18 @@ function kindaSectionFor(item) {
   if (st.kinda <= 0) return 'main';
   return st.covered ? 'covered' : 'semi';
 }
-// v3.93 — multi-set views integrate into ONE sorted list (Joseph,
-// Dec 18: with multiple sets + filters selected "it sorts it by set
-// and then layers the sets on top of each other instead of
-// integrating them together"). Root cause: the v3.67 kinda sections
-// partition the page into main / semi-covered / covered, each sorted
-// separately — and kinda placeholders live mostly in ONE set (8961-1),
-// so the page read as that set's sorted run layered under the other
-// sets' sorted run, sizes restarting at every banner. In a multi-set
-// view every non-parked card now sits in the one main list, sorted
-// once across all selected sets under the active filters; kinda state
-// still shows on the card (badge + amber ring). Find later stays its
-// own section — parking is explicit, not sorting. Single-set views
-// keep the v3.67 semi/covered sections exactly as before.
+// v3.94 — multi-set views keep the three kinda sections AND
+// integrate within each (Joseph, Dec 18: v3.93 integrated the sets
+// but "the covered by Kinda has been lost... those still need to be
+// three separate sections even though you're integrating stuff").
+// So section assignment is kindaSectionFor in every view: still
+// needed (main), semi-covered, fully covered, then Find later.
+// Integration: the view list is the merged multi-set list (one card
+// per like piece across all selected sets) and sortViewList sorts
+// each section's merged cards once under the active filters/sort —
+// no per-set runs layered inside a section, sizes never restart
+// within a section. Single-set views unchanged from v3.67.
 function viewSectionFor(item) {
-  if (isBottomed(partKeyOf(item))) return 'bottom';
-  if (selectedKeys.length > 1) return 'main';
   return kindaSectionFor(item);
 }
 // Build-list row order within each type > colour group (v3.68):
@@ -5021,10 +5017,9 @@ function buildCard(item) {
     var kst = kindaStateFor(item);
     if (kst.covered) card.classList.add('kinda-covered');
     // v3.70: covered cards show the orange outline only — no bubble
-    // (the section heading says it). Semi-covered keeps its fraction.
-    // v3.93: in a multi-set integrated list there is no covered
-    // heading, so covered cards carry their badge there.
-    if (kst.kinda > 0 && (!kst.covered || selectedKeys.length > 1)) {
+    // (the section heading says it, in multi-set views too — v3.94
+    // restored the sections there). Semi-covered keeps its fraction.
+    if (kst.kinda > 0 && !kst.covered) {
       var badge = el('button', 'kinda-badge', kst.badge);
       badge.type = 'button';
       badge.disabled = true;
@@ -5500,10 +5495,9 @@ function updateOneCard(item) {
     }
     var badge = card.querySelector('.kinda-badge');
     // v3.70: fraction bubble only while semi-covered; covered is
-    // outline-only, so the bubble comes off when coverage completes.
-    // v3.93: multi-set integrated list has no covered heading, so
-    // the covered badge stays there.
-    if (kst.kinda > 0 && (!kst.covered || selectedKeys.length > 1)) {
+    // outline-only (section heading says it, multi-set too — v3.94),
+    // so the bubble comes off when coverage completes.
+    if (kst.kinda > 0 && !kst.covered) {
       if (!badge) {
         badge = el('button', 'kinda-badge', kst.badge);
         badge.type = 'button';
