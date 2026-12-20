@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '3.94';
+var APP_VERSION = '3.95';
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -733,6 +733,23 @@ var MINIKIT_SOUND_B64 = 'SUQzBAAAAAABH1RFTkMAAAALAAADUHJvIFRvb2xzAFRYWFgAAAAnAAA
 var minikitSound = (typeof Audio !== 'undefined') ? new Audio('data:audio/mpeg;base64,' + MINIKIT_SOUND_B64) : null;
 if (minikitSound) minikitSound.preload = 'auto';
 
+// The kinda drop click (Joseph's pick, Dec 20: sfxfree fs-233639
+// "Lego Brick Drop", CC0, loudness-normalized — original was very
+// quiet). Plays on every \u2248+ kinda tap/hold. Same base64 embedding.
+// Regenerate with: base64 -w0 sounds/kinda-drop.mp3
+var KINDA_SOUND_B64 = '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l8ir1Zllilp+drtdmA2WCIBPXDLI4y5bI56ULCT1r7Gtz/////6gA2qwiUAAEBUGSkQAADPLVaGcJpgOQIQgKEpMpdN0fsVDCzdayFTD1fwBko4JWl+EjFUI2SgK4A+LGDHBhimNA/EaDdNkIKagvR/knhGnZHlkqS/H2+OwmTil46fRUdWKgcBMjTfKphYHjPuniqBDU4odNq2zvWpcsCdeNjqSeBCu5R6Umr4CObHKHiL64xFjxd7pn7/x9f1hQjVjgdZCDUfN/mr0YASgCQEA9CBwwUVGwH6FlNzcjruP//t0xAsAEb0lPNmHgAIToOi3MvAAJen5ZF6Bxow7YH6lL+DbOVFl/KtSHGFmAcBqEGLYciuZoReCzIOoFuPqqiTp0njIeY3CEHAXO7nquNPp8dm0aZxmQrHBWfHvelNVxbGuhjI/OdHkIJxqPul97pJnX/zhUavaGxx///////////SI/vHeAgU//0ggEreimiAAACiCAQFEABJmVEZK2jsDYVHE6XEQ2edLR1l4wM3d1pWQkMyAZkytD6ABJVhxMzm3vpQHE5CTMUka7bogDK24YWKms0kgeM9ep1gNJiUtN/PrFtv6onTlkgMzC9z7b3vfg4/xzRxZ9mZ9b/f+/4uda//P5VNrKhsBVYrLq5jPogK+29LUknAkkwAAAkQs//t0xAcAELjxOVmHgAIMn6m3MxADFRAOUipLnFLuVl0OUsEPDcNJKNqigZyJixGczkCG4eCdGEONbJ8gUy5IyAdLad5JSaKc/YsNmQlDy2MafmY1Fg60L0tN1YrrabTjZAZD+Q6R8xRcyNkGlKNS4fQHjnbzPGf4gx7RfNimGnXxTe8M6PYMVtEZP/a9tyvWyRIlBt1hoRhgAANVRSbtCsf2gCVWgT9AI9HhiTpWqwapATiHC51oh/wbkh5CoOaQ5WKTJsbBNpq4LMALBYaIWFeHCQUwN0UlPhaOJQGXFaB84g1I6lSR/SIeM2JwEExPwn2tFRii38RkHtB84bYIIiCwxo6Sa1K/+VD5kZlxK+dFC3CbEKVUFWssW1t1e6hJ//t0xAgDzc3I4hzzgAgAADSAAAAE5DiI8NiT0Hhsw8NhsNnEUBoDS4ig9ElDlEUBpIdGpE1R0RRJcag9GpFB4bDZh4bEnWhzId6Hb9DjmQ456mm5rf/zv///////////r+pprqab1aabQ51NO+aaRmjU2EpMQU1FMy4xMDCqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq';
+var kindaSound = (typeof Audio !== 'undefined') ? new Audio('data:audio/mpeg;base64,' + KINDA_SOUND_B64) : null;
+if (kindaSound) kindaSound.preload = 'auto';
+
+function playKindaSound() {
+  if (!soundOn || !kindaSound) return;
+  try {
+    kindaSound.currentTime = 0;
+    var p = kindaSound.play();
+    if (p && p.catch) p.catch(function () {});
+  } catch (e) {}
+}
+
 function playStudSound() {
   if (!soundOn || !studSound) return;
   try {
@@ -1040,6 +1057,7 @@ function attachKindaPress(btn, onTap, onLong) {
     clearTimeout(timer); timer = null; pointerId = null;
     btn._kindaSuppressClick = true;
     setTimeout(function () { btn._kindaSuppressClick = false; }, 1000);
+    playKindaSound();
     onLong();
   }
   function mine(e) {
@@ -1063,6 +1081,7 @@ function attachKindaPress(btn, onTap, onLong) {
   btn.addEventListener('contextmenu', function (e) { e.preventDefault(); fire(); });
   btn.addEventListener('click', function () {
     if (btn._kindaSuppressClick) { btn._kindaSuppressClick = false; return; }
+    playKindaSound();
     onTap();
   });
 }
@@ -8942,7 +8961,7 @@ function showScanAssign(p) {
         if (!fromPool) p.listId = null; // extra copy in hand, not from bulk
         var credited = placeKinda() || 0;
         p.listId = savedList;
-        if (credited > 0) { pool -= credited; (placed[key] = placed[key] || []).push({ kind: 'kinda', fromPool: fromPool }); render(true); }
+        if (credited > 0) { playKindaSound(); pool -= credited; (placed[key] = placed[key] || []).push({ kind: 'kinda', fromPool: fromPool }); render(true); }
       });
       var minus = el('button', 'build-step-btn', '\u2212');
       minus.type = 'button';
