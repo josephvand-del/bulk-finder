@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '4.00';
+var APP_VERSION = '4.01';
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -9511,6 +9511,52 @@ async function priceMissing(row) {
   row.estUsd = total; row.unpriced = unpriced;
   return row;
 }
+
+// v4.01: price many rows in ONE union fetch. priceMissing per row
+// meant 20 sequential get-prices calls, each walking the pricing
+// waterfall part by part — that was the forever wait. Here every
+// distinct missing part across all rows is fetched once, in
+// parallel chunks, then each row's est. is summed from cache.
+async function priceMissingBatch(rows) {
+  var cache = loadPriceCache(), now = Date.now(), need = [], seen = {};
+  rows.forEach(function (row) {
+    row.missingLots.forEach(function (m) {
+      var bl = brickLinkColourId(m.lot);
+      if (bl === undefined || m.lot.cat === 'Stickers') return;
+      var key = priceCacheKey(partNumOf(m.lot), bl, false);
+      var c = cache[key];
+      if (c && typeof c.usd === 'number' && c.usd > 0 && (now - c.at) < PRICE_TTL_MS) return;
+      if (!seen[key]) { seen[key] = { key: key, design_id: partNumOf(m.lot), bl_colour: bl, qty: 1, lots: 1, blind: false }; need.push(seen[key]); }
+    });
+  });
+  if (need.length && sb && user) {
+    var chunks = [];
+    for (var ci = 0; ci < need.length; ci += PRICE_CHUNK) chunks.push(need.slice(ci, ci + PRICE_CHUNK));
+    await Promise.all(chunks.map(async function (chunk) {
+      try {
+        var res = await invokeGetPrices({ items: chunk, country: 'US' });
+        var payload = res && res.data;
+        if (payload && payload.ok && Array.isArray(payload.prices)) {
+          payload.prices.forEach(function (pi) {
+            if (typeof pi.usd === 'number' && pi.usd > 0) cache[pi.key] = { usd: pi.usd, at: now };
+          });
+        }
+      } catch (e) {}
+    }));
+    savePriceCache(cache);
+  }
+  rows.forEach(function (row) {
+    var total = 0, unpriced = 0;
+    row.missingLots.forEach(function (m) {
+      var bl = brickLinkColourId(m.lot);
+      if (bl === undefined || m.lot.cat === 'Stickers') { unpriced++; return; }
+      var c = cache[priceCacheKey(partNumOf(m.lot), bl, false)];
+      if (c && typeof c.usd === 'number' && c.usd > 0) total += m.qty * c.usd;
+      else unpriced++;
+    });
+    row.estUsd = total; row.unpriced = unpriced;
+  });
+}
 async function openBuildableView() {
   closeDrawer();
   var view = $('setView');
@@ -9552,11 +9598,10 @@ async function openBuildableView() {
       results.appendChild(el('p', 'muted', 'No other cached sets to rank yet — import a set first, or check your connection.'));
       return;
     }
-    results.innerHTML = '';
-    results.appendChild(el('p', 'muted', 'Pricing missing parts for the most complete ' + Math.min(20, ranked.length) + '…'));
     var top = ranked.slice(0, 20);
-    for (var i = 0; i < top.length; i++) await priceMissing(top[i]);
     results.innerHTML = '';
+    var pricingNote = el('p', 'muted small', 'Pricing missing parts…');
+    results.appendChild(pricingNote);
     ranked.slice(0, 50).forEach(function (r) {
       var div = el('div', 'bulk-opt-row');
       if (r.img) { var img = document.createElement('img'); img.src = r.img; img.alt = ''; img.className = 'bulk-row-img'; img.addEventListener('error', function () { img.style.display = 'none'; }); div.appendChild(img); }
@@ -9565,13 +9610,25 @@ async function openBuildableView() {
       var sub = r.total + ' pieces · ' + r.covered + ' owned (' + r.pct + '%) · ' + r.missing + ' missing';
       if (r.missing === 0) sub += ' · BUILDABLE NOW';
       if (r.estUsd !== null) sub += ' · est. ' + fmtUsd(r.estUsd) + ' to finish' + (r.unpriced ? ' (+' + r.unpriced + ' unpriced lots)' : '');
-      text.appendChild(el('div', 'set-num', sub));
+      var subEl = el('div', 'set-num', sub); subEl.dataset.setNum = r.set_num;
+      text.appendChild(subEl);
       div.appendChild(text);
       var add = el('button', 'btn btn-small', 'Add to My sets'); add.type = 'button';
       add.addEventListener('click', function () { addSuggestedSet(r.set_num, add); });
       div.appendChild(add);
       results.appendChild(div);
     });
+    priceMissingBatch(top).then(function () {
+      pricingNote.remove();
+      top.forEach(function (r) {
+        var subEl = results.querySelector('[data-set-num="' + r.set_num + '"]');
+        if (!subEl) return;
+        var sub = r.total + ' pieces · ' + r.covered + ' owned (' + r.pct + '%) · ' + r.missing + ' missing';
+        if (r.missing === 0) sub += ' · BUILDABLE NOW';
+        if (r.estUsd !== null) sub += ' · est. ' + fmtUsd(r.estUsd) + ' to finish' + (r.unpriced ? ' (+' + r.unpriced + ' unpriced lots)' : '');
+        subEl.textContent = sub;
+      });
+    }).catch(function () { pricingNote.textContent = 'Pricing failed — counts above are still exact.'; });
   }
   run();
 }
