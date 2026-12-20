@@ -799,3 +799,5 @@ img.black-photo { filter: url(#bf-black-gamma); }
 .assign-colour { font-weight: 700; margin-right: auto; }
 
 .assign-kinda-btn { width: 44px; height: 40px; flex-shrink: 0; }
+
+.buildable-budget{display:flex;align-items:center;gap:8px;margin:8px 0}.buildable-budget input{width:90px;padding:8px;font-size:16px}
