@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '3.99';
+var APP_VERSION = '4.00';
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -9418,10 +9418,6 @@ function copyRemainingXml() {
  * have (100% covered first, then closest largest); >0 filters by
  * estimated missing-parts cost from the price cache / get-prices.
  * Exact part+colour matching; kinda placeholders do not count. */
-var buildableBudget = (function () {
-  var v = LS.get('bf:buildableBudget', 0);
-  return (typeof v === 'number' && isFinite(v) && v >= 0) ? v : 0;
-})();
 function ownedPool() {
   var pool = {};
   // v3.98 (Joseph): colour-blind, kinda included.
@@ -9487,23 +9483,28 @@ async function priceMissing(row) {
     var key = priceCacheKey(partNumOf(m.lot), bl, false);
     var c = cache[key];
     if (c && typeof c.usd === 'number' && c.usd > 0 && (now - c.at) < PRICE_TTL_MS) total += m.qty * c.usd;
-    else if (!seen[key]) { seen[key] = 1; need.push({ key: key, design_id: partNumOf(m.lot), bl_colour: bl, qty: m.qty, lots: 1, blind: false }); }
+    else if (!seen[key]) { seen[key] = { key: key, design_id: partNumOf(m.lot), bl_colour: bl, qty: 0, lots: 0, blind: false }; need.push(seen[key]); }
+    if (seen[key]) { seen[key].qty += m.qty; seen[key].lots++; }
   });
   if (need.length && sb && user) {
     for (var ci = 0; ci < need.length; ci += PRICE_CHUNK) {
       try {
         var res = await invokeGetPrices({ items: need.slice(ci, ci + PRICE_CHUNK), country: 'US' });
         var payload = res && res.data;
-        if (payload && payload.ok && Array.isArray(payload.items)) {
-          payload.items.forEach(function (pi) {
-            if (typeof pi.usd === 'number' && pi.usd > 0) {
-              cache[pi.key] = { usd: pi.usd, at: now };
-              var ln = need.filter(function (n) { return n.key === pi.key; })[0];
-              if (ln) total += ln.qty * pi.usd;
-            } else unpriced++;
+        // v4.00 audit: get-prices returns payload.prices (not
+        // .items) — reading .items priced nothing fresh, so est.
+        // showed cache hits only and read far too low.
+        if (payload && payload.ok && Array.isArray(payload.prices)) {
+          var fresh = {};
+          payload.prices.forEach(function (pi) {
+            if (typeof pi.usd === 'number' && pi.usd > 0) { fresh[pi.key] = pi.usd; cache[pi.key] = { usd: pi.usd, at: now }; }
           });
-        } else unpriced += need.length;
-      } catch (e) { unpriced += need.length; }
+          need.slice(ci, ci + PRICE_CHUNK).forEach(function (ln) {
+            if (typeof fresh[ln.key] === 'number') total += ln.qty * fresh[ln.key];
+            else unpriced += ln.lots;
+          });
+        } else unpriced += need.slice(ci, ci + PRICE_CHUNK).length;
+      } catch (e) { unpriced += need.slice(ci, ci + PRICE_CHUNK).length; }
     }
     savePriceCache(cache);
   } else if (need.length) unpriced += need.length;
@@ -9525,21 +9526,9 @@ async function openBuildableView() {
   var pool = ownedPool();
   var ownedPieces = Object.keys(pool).reduce(function (a, k) { return a + pool[k]; }, 0);
   view.appendChild(el('p', 'muted', ownedPieces + ' pieces owned (all bulk lists + found/kinda in tracked sets) · colour-blind · kinda included'));
-  var row = el('div', 'buildable-budget');
-  row.appendChild(el('label', null, 'Willing to spend $'));
-  var input = document.createElement('input');
-  input.type = 'number'; input.min = '0'; input.step = '1'; input.inputMode = 'decimal';
-  input.value = String(buildableBudget); input.setAttribute('aria-label', 'Willing to spend in dollars');
-  row.appendChild(input);
-  var go = el('button', 'btn btn-small', 'Rank most complete'); go.type = 'button';
-  row.appendChild(go);
-  view.appendChild(row);
-  view.appendChild(el('p', 'muted small', '$0 = only what we have. Above $0, missing-parts cost is estimated (unpriced lots flagged, never guessed). Candidates: sets in the shared cache not already on your left list — not the whole Rebrickable catalog.'));
   var results = el('div', 'bulk-opt-results');
   view.appendChild(results);
   async function run() {
-    buildableBudget = Math.max(0, Number(input.value) || 0);
-    LS.set('bf:buildableBudget', buildableBudget);
     results.innerHTML = '';
     results.appendChild(el('p', 'muted', 'Checking cached sets…'));
     var cands = [];
@@ -9563,18 +9552,11 @@ async function openBuildableView() {
       results.appendChild(el('p', 'muted', 'No other cached sets to rank yet — import a set first, or check your connection.'));
       return;
     }
-    if (buildableBudget > 0) {
-      results.innerHTML = '';
-      results.appendChild(el('p', 'muted', 'Pricing missing parts for the most complete ' + Math.min(20, ranked.length) + '…'));
-      var top = ranked.slice(0, 20);
-      for (var i = 0; i < top.length; i++) await priceMissing(top[i]);
-      ranked = top.filter(function (r) { return r.estUsd !== null && r.estUsd <= buildableBudget; });
-    }
     results.innerHTML = '';
-    if (!ranked.length) {
-      results.appendChild(el('p', 'muted', 'Nothing fits that budget among the most complete cached sets — raise the $ or scan more bulk.'));
-      return;
-    }
+    results.appendChild(el('p', 'muted', 'Pricing missing parts for the most complete ' + Math.min(20, ranked.length) + '…'));
+    var top = ranked.slice(0, 20);
+    for (var i = 0; i < top.length; i++) await priceMissing(top[i]);
+    results.innerHTML = '';
     ranked.slice(0, 50).forEach(function (r) {
       var div = el('div', 'bulk-opt-row');
       if (r.img) { var img = document.createElement('img'); img.src = r.img; img.alt = ''; img.className = 'bulk-row-img'; img.addEventListener('error', function () { img.style.display = 'none'; }); div.appendChild(img); }
@@ -9591,7 +9573,6 @@ async function openBuildableView() {
       results.appendChild(div);
     });
   }
-  go.addEventListener('click', run);
   run();
 }
 
