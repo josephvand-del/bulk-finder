@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '3.98';
+var APP_VERSION = '3.99';
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -9547,7 +9547,16 @@ async function openBuildableView() {
       var res = await sb.from('set_inventories').select('set_num, inventory, set_img_url').limit(500);
       if (!res.error && Array.isArray(res.data)) cands = res.data;
     }
-    cands.forEach(function (c) { if (c.inventory) INVENTORIES[c.set_num] = c.inventory; });
+    cands.forEach(function (c) {
+      if (!c.inventory) return;
+      // v3.99: never clobber a photo already on the in-memory
+      // inventory (MOC backfill stores it there) — the cached
+      // inventory JSON carries no set_img_url, the column does.
+      var prev = INVENTORIES[c.set_num];
+      if (c.set_img_url) c.inventory.set_img_url = c.set_img_url;
+      else if (prev && prev.set_img_url) c.inventory.set_img_url = prev.set_img_url;
+      INVENTORIES[c.set_num] = c.inventory;
+    });
     var ranked = buildableRank(cands, ownedPool());
     if (!ranked.length) {
       results.innerHTML = '';
