@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '3.97';
+var APP_VERSION = '3.98';
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -9424,20 +9424,23 @@ var buildableBudget = (function () {
 })();
 function ownedPool() {
   var pool = {};
+  // v3.98 (Joseph): colour-blind, kinda included.
   function add(part, colour, qty) {
     if (!part || qty <= 0) return;
-    var k = part + '|' + (colour || '');
-    pool[k] = (pool[k] || 0) + qty;
+    pool[part] = (pool[part] || 0) + qty;
   }
   bulkLists.forEach(function (l) {
-    (l.parts || []).forEach(function (p) { add(p.part, p.colour, p.qty); });
+    (l.parts || []).forEach(function (p) { add(p.part, p.colour, p.qty + (p.kinda || 0)); });
   });
   sets.forEach(function (s) {
     var inv = getInventory(s.set_num);
     if (!inv || !Array.isArray(inv.items)) return;
+    var kmap = loadKinda(s.set_num);
     inv.items.forEach(function (it) {
-      var found = it.qty - remOfLot(s.set_num, it);
-      add(partNumOf(it), it.colour, found);
+      var rem = remOfLot(s.set_num, it);
+      var found = it.qty - rem;
+      var kinda = Math.min(kmap[it.id] || 0, rem);
+      add(partNumOf(it), it.colour, found + kinda);
     });
   });
   return pool;
@@ -9453,7 +9456,7 @@ function buildableRank(candidates, pool) {
     var total = 0, covered = 0, missingLots = [];
     c.inventory.items.forEach(function (it) {
       total += it.qty;
-      var k = partNumOf(it) + '|' + (it.colour || '');
+      var k = partNumOf(it);
       var take = Math.min(it.qty, p[k] || 0);
       covered += take;
       p[k] = (p[k] || 0) - take;
@@ -9468,11 +9471,11 @@ function buildableRank(candidates, pool) {
       missingLots: missingLots, estUsd: null, unpriced: 0
     });
   });
+  // Most complete first (Joseph v3.98); largest breaks ties.
   out.sort(function (a, b) {
-    var af = a.missing === 0 ? 0 : 1, bf = b.missing === 0 ? 0 : 1;
-    if (af !== bf) return af - bf;
+    if (b.pct !== a.pct) return b.pct - a.pct;
     if (b.total !== a.total) return b.total - a.total;
-    return b.pct - a.pct;
+    return a.missing - b.missing;
   });
   return out;
 }
@@ -9521,14 +9524,14 @@ async function openBuildableView() {
   view.appendChild(head);
   var pool = ownedPool();
   var ownedPieces = Object.keys(pool).reduce(function (a, k) { return a + pool[k]; }, 0);
-  view.appendChild(el('p', 'muted', ownedPieces + ' pieces owned (all bulk lists + found in tracked sets) · exact colour · kinda not counted'));
+  view.appendChild(el('p', 'muted', ownedPieces + ' pieces owned (all bulk lists + found/kinda in tracked sets) · colour-blind · kinda included'));
   var row = el('div', 'buildable-budget');
   row.appendChild(el('label', null, 'Willing to spend $'));
   var input = document.createElement('input');
   input.type = 'number'; input.min = '0'; input.step = '1'; input.inputMode = 'decimal';
   input.value = String(buildableBudget); input.setAttribute('aria-label', 'Willing to spend in dollars');
   row.appendChild(input);
-  var go = el('button', 'btn btn-small', 'Rank largest'); go.type = 'button';
+  var go = el('button', 'btn btn-small', 'Rank most complete'); go.type = 'button';
   row.appendChild(go);
   view.appendChild(row);
   view.appendChild(el('p', 'muted small', '$0 = only what we have. Above $0, missing-parts cost is estimated (unpriced lots flagged, never guessed). Candidates: sets in the shared cache not already on your left list — not the whole Rebrickable catalog.'));
@@ -9553,14 +9556,14 @@ async function openBuildableView() {
     }
     if (buildableBudget > 0) {
       results.innerHTML = '';
-      results.appendChild(el('p', 'muted', 'Pricing missing parts for the largest ' + Math.min(20, ranked.length) + '…'));
+      results.appendChild(el('p', 'muted', 'Pricing missing parts for the most complete ' + Math.min(20, ranked.length) + '…'));
       var top = ranked.slice(0, 20);
       for (var i = 0; i < top.length; i++) await priceMissing(top[i]);
       ranked = top.filter(function (r) { return r.estUsd !== null && r.estUsd <= buildableBudget; });
     }
     results.innerHTML = '';
     if (!ranked.length) {
-      results.appendChild(el('p', 'muted', 'Nothing fits that budget among the largest cached sets — raise the $ or scan more bulk.'));
+      results.appendChild(el('p', 'muted', 'Nothing fits that budget among the most complete cached sets — raise the $ or scan more bulk.'));
       return;
     }
     ranked.slice(0, 50).forEach(function (r) {
