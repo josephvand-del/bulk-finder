@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '4.01';
+var APP_VERSION = '4.02';
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -1955,6 +1955,7 @@ async function tickSync() {
   await processOutbox();
   await pullSelectedRemote();
   await pullBulkLists();
+  await syncFindLater();
 }
 
 // A part row changed somewhere: re-pull that set (the event itself
@@ -2009,7 +2010,8 @@ function subscribeLive() {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'set_parts' }, onRemoteParts)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'user_sets', filter: 'user_id=eq.' + user.id }, onRemoteSets)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'bulk_list_items' }, onRemoteBulkItems)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'bulk_lists', filter: 'user_id=eq.' + user.id }, onRemoteBulkLists);
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'bulk_lists', filter: 'user_id=eq.' + user.id }, onRemoteBulkLists)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'find_later', filter: 'user_id=eq.' + user.id }, onRemoteFindLater);
     liveChannel = ch;
     ch.subscribe(function (status) {
       if (liveChannel !== ch) return; // superseded, or intentionally removed
@@ -3622,7 +3624,7 @@ var viewObserver = null; // IntersectionObserver auto-loading next batches
  * the section heading hides when nothing in it matches. Ordered
  * among themselves by the active sort. State is the part key
  * (partNum|colour), so a piece stays bottomed across sets and
- * sessions; it lives in localStorage only, never in the cloud. */
+ * sessions; synced via public.find_later since v4.02. */
 var VIEW_SORTS = ['volAsc', 'volDesc', 'needDesc', 'needAsc', 'groupAsc', 'priceAsc', 'priceDesc'];
 function loadViewSort() {
   var v = LS.get('bf:viewSort', 'volAsc');
@@ -3804,6 +3806,59 @@ function viewPriceNote(list) {
   if (errCode) return priceErrorText(errCode);
   return null;
 }
+
+/* Find later cloud sync (v4.02): bf:bottom was localStorage-only,
+ * so Find later never reached another phone. Now rows live in
+ * public.find_later (migration 20261221_find_later.sql). First pull
+ * per account unions local+cloud and uploads local-only keys (never
+ * deletes local work); after that cloud is authoritative so a
+ * removal on one phone propagates, with pending local ops applied
+ * on top. Until the migration runs, errors keep local-only mode. */
+var findLaterPending = {}; // part_key -> true(add)/false(remove)
+var findLaterTableMissing = false;
+async function syncFindLater() {
+  if (!sb || !user || findLaterTableMissing) return;
+  var res;
+  try { res = await sb.from('find_later').select('part_key').eq('user_id', user.id); }
+  catch (e) { return; }
+  if (res.error) { findLaterTableMissing = true; return; }
+  var cloud = (res.data || []).map(function (r) { return r.part_key; });
+  var local = loadBottom();
+  var mergedKey = 'bf:bottomMerged:' + user.id;
+  var merged;
+  if (!LS.get(mergedKey, false)) {
+    merged = cloud.slice();
+    var upload = [];
+    local.forEach(function (k) { if (merged.indexOf(k) < 0) { merged.push(k); upload.push({ user_id: user.id, part_key: k }); } });
+    if (upload.length) {
+      var up = await sb.from('find_later').upsert(upload);
+      if (up.error) return; // retry next tick, local intact
+    }
+    LS.set(mergedKey, true);
+  } else {
+    merged = cloud.slice();
+    Object.keys(findLaterPending).forEach(function (k) {
+      if (findLaterPending[k] && merged.indexOf(k) < 0) merged.push(k);
+      if (!findLaterPending[k]) merged = merged.filter(function (x) { return x !== k; });
+    });
+  }
+  if (JSON.stringify(merged.slice().sort()) !== JSON.stringify(local.slice().sort())) {
+    saveBottom(merged);
+    if (typeof renderSetView === 'function' && selectedKeys && selectedKeys.length) renderSetView();
+  }
+}
+async function pushFindLater(pk, on) {
+  if (!sb || !user || findLaterTableMissing) return;
+  findLaterPending[pk] = on;
+  try {
+    var res = on
+      ? await sb.from('find_later').upsert({ user_id: user.id, part_key: pk })
+      : await sb.from('find_later').delete().eq('user_id', user.id).eq('part_key', pk);
+    if (res.error) { if (/find_later|relation|schema cache/i.test(res.error.message || '')) findLaterTableMissing = true; return; }
+    delete findLaterPending[pk];
+  } catch (e) { /* pending stays, next sync retries via pull overlay */ }
+}
+function onRemoteFindLater() { syncFindLater(); }
 function loadBottom() {
   var v = LS.get('bf:bottom', []);
   return Array.isArray(v) ? v : [];
@@ -3814,6 +3869,7 @@ function setBottomed(pk, on) {
   var v = loadBottom().filter(function (k) { return k !== pk; });
   if (on) v.push(pk);
   saveBottom(v);
+  pushFindLater(pk, on);
 }
 
 /* ---------- Merged cards (v3.32) ----------
