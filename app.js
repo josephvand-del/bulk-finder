@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '160'; // version = total push count (Joseph, Dec 21 2026; was v4.04 at push 127, this relabel is push 128)
+var APP_VERSION = '161'; // version = total push count (Joseph, Dec 21 2026; was v4.04 at push 127, this relabel is push 128)
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -3831,6 +3831,7 @@ try { (JSON.parse(localStorage.getItem('bf:nophoto') || '[]')).forEach(function 
 function markNoPhoto(item) {
   var k = partKeyOf(item);
   if (noPhotoIds[k]) return;
+  if (typeof item !== 'undefined' && item && photoOverride(item)) return;
   noPhotoIds[k] = 1;
   try { localStorage.setItem('bf:nophoto', JSON.stringify(Object.keys(noPhotoIds))); } catch (e) {}
 }
@@ -3870,7 +3871,7 @@ function sortViewList(list) {
       }
       return bySize(a, b);
     });
-    return arr.filter(function (x) { return !noPhotoIds[partKeyOf(x)]; }).concat(arr.filter(function (x) { return noPhotoIds[partKeyOf(x)]; }));
+    return arr.filter(function (x) { return !(noPhotoIds[partKeyOf(x)] && !photoOverride(x)); }).concat(arr.filter(function (x) { return (noPhotoIds[partKeyOf(x)] && !photoOverride(x)); }));
   }
   if (viewSort === 'needDesc' || viewSort === 'needAsc') {
     // Need sorts (v3.52): order by the pieces still to find — the
@@ -3882,7 +3883,7 @@ function sortViewList(list) {
       if (d !== 0) return d;
       return bySize(a, b);
     });
-    return arr.filter(function (x) { return !noPhotoIds[partKeyOf(x)]; }).concat(arr.filter(function (x) { return noPhotoIds[partKeyOf(x)]; }));
+    return arr.filter(function (x) { return !(noPhotoIds[partKeyOf(x)] && !photoOverride(x)); }).concat(arr.filter(function (x) { return (noPhotoIds[partKeyOf(x)] && !photoOverride(x)); }));
   }
   arr.sort(function (a, b) {
     if (viewSort === 'volDesc') {
@@ -3900,7 +3901,7 @@ function sortViewList(list) {
     }
     return bySize(a, b);
   });
-  return arr.filter(function (x) { return !noPhotoIds[partKeyOf(x)]; }).concat(arr.filter(function (x) { return noPhotoIds[partKeyOf(x)]; }));
+  return arr.filter(function (x) { return !(noPhotoIds[partKeyOf(x)] && !photoOverride(x)); }).concat(arr.filter(function (x) { return (noPhotoIds[partKeyOf(x)] && !photoOverride(x)); }));
 }
 /* ---------- Price sorts (v3.44) ----------
  * Audit (Joseph: price sort showed the same order as smallest to
@@ -4691,6 +4692,7 @@ function brickLinkPartNum(part) {
 // part number in the lot's colour. Returns '' when there is no
 // alternate to try (unknown colour, or a minifig with no part photo).
 function fallbackImg(item) {
+  var ovr = photoOverride(item); if (ovr) return ovr;
   if (item.cat === 'Stickers') {
     return 'https://img.bricklink.com/ItemImage/PN/0/' + String(item.setKey || '').split('-')[0] + 'stk01.png';
   }
@@ -4723,6 +4725,8 @@ function primaryImg(item) {
 // The photo candidates for a lot, colour-true first, then the other
 // source — so a dead BrickLink image still falls back to the stored
 // photo instead of a blank box, and vice versa.
+var PHOTO_OVERRIDES = {"10120456|No Color Any Color": "https://img.bricklink.com/ItemImage/PN/0/10356stk01c.png", "10509pr0011|White": "https://cdn.rebrickable.com/media/parts/photos/15/10509pr0011-15-3734e53f-d77e-4a62-bf7a-9033444ef99c.jpg", "118327|Black": "https://www.bricksafe.com/files/TobyMac/ne/temp_image/6650174.jpg", "16421|No Color Any Color": "https://cdn.rebrickable.com/media/parts/photos/9999/16421-9999-b8f054ca-3cc4-4ac1-a106-90309ed1dcef.jpg", "1996pat0003|Flat Silver": "https://img.bricklink.com/ItemImage/PN/77/1996pb03.png", "24593pr0003|Yellow": "https://cdn.rebrickable.com/media/parts/ldraw/14/24593p01.png", "29096pr0001|Clear": "https://img.bricklink.com/ItemImage/PN/12/29096pb01.png", "3004pr0121|White": "https://masterthebricks-public.fsn1.your-objectstorage.com/images/parts/colors/3004pr0121-15.jpg", "3039pr0005|White": "https://static.toytrust.app/brands/img/lego/elements/3039pr0005/15.jpg", "3068bpr0188|Tan": "https://img.bricklink.com/ItemImage/PN/2/3068pb0367.png", "3068bpr0455|White": "https://cdn.rebrickable.com/media/parts/photos/15/3068bpr0455-15-79e6e911-5e4a-4472-973f-4e3bb9b51ab0.jpg", "3069bpr0100|Green": "https://img.bricklink.com/ItemImage/PN/6/3069px7.png", "3233|White": "https://cdn.rebrickable.com/media/parts/elements/6529041.jpg", "3626bpr0495|Yellow": "https://cdn.rebrickable.com/media/parts/photos/14/3626bpr0495-14-83471056-256a-4ef0-aefa-9640ced63d71.jpg", "3626bpr0541|Yellow": "https://static.toytrust.app/brands/img/lego/elements/3626bpr0541/14.jpg", "3626bpr0580|Yellow": "https://static.toytrust.app/brands/img/lego/elements/3626bpr0580/14.jpg", "3626bpr0600|Yellow": "https://static.toytrust.app/brands/img/lego/elements/3626bpr0600/14.jpg", "3626bpr0746|Yellow": "https://img.bricklink.com/ItemImage/PN/3/3626pb0524.png", "3626bpr0747|Yellow": "https://static.toytrust.app/brands/img/lego/elements/3626bpr0747/14.jpg", "3626bpr0757|Yellow": "https://ge.lnwfile.com/_/ge/_raw/7p/4i/mq.jpg", "3626cpr9975|Yellow": "https://img.bobshop.co.za/f_auto,c_fit,w_900,h_900,d_notfound.png/https%3A%2F%2Fimg.brickowl.com%2Ffiles%2Fimage_cache%2Flarge%2Flego-yellow-dual-sided-kai-head-with-scar-and-bandage-strip-3626-33812-1704315.jpg", "4079b|Red": "https://shop-device.ru/upload/iblock/833/6lymfv08gla3aglbpc3w7ay3nin53c02/51642-01.webp", "4162pr0042|White": "https://cdn.rebrickable.com/media/parts/photos/15/4162pr0042-15-2bdc8a3a-fa9f-4c85-bdf7-b3cef1e7d372.jpg", "4162pr0048|White": "https://cdn.rebrickable.com/media/parts/photos/15/4162pr0048-15-901e35f7-76ce-4dbb-90b3-f7d8025ba5d3.jpg", "47326pat0001|Dark Grey": "https://cdn.rebrickable.com/media/parts/ldraw/72/47326p01.png", "50899pr0002|Red": "https://cdn.rebrickable.com/media/parts/photos/4/50899pr0002-4-bef8f470-c78c-4c14-9e94-24946dedef50.jpg", "54662|Light Grey": "https://static.toytrust.app/brands/img/lego/elements/54662/71.jpg", "56823c50|Black": "https://img.bricklink.com/ItemImage/PN/11/x77ac50.png", "57504|Chrome Gold": "https://img.bricklink.com/ItemImage/PN/21/70501b.png", "57505|Chrome Gold": "https://img.bricklink.com/ItemImage/PN/21/70501c.png", "57506|Chrome Gold": "https://img.bricklink.com/ItemImage/PN/21/70501d.png", "57895pr0001|Clear": "https://img.bricklink.com/ItemImage/PN/12/57895pb005.png", "5830|Dark Brown": "https://static.toytrust.app/brands/img/lego/elements/5830/308.jpg", "62723pat0001|Trans-Green": "https://static.toytrust.app/brands/img/lego/elements/62723pat0001/34.jpg", "68805pr0001|Tan": "https://static.toytrust.app/brands/img/lego/elements/68805pr0001/19.jpg", "68861pr0001|Tan": "https://static.toytrust.app/brands/img/lego/elements/68861pr0001/19.jpg", "7212pr0007|White": "https://cdn.rebrickable.com/media/parts/photos/15/7212pr0007-15-d73cbb62-1582-45be-9896-b2ec85c8960b.jpg", "72132|White": "https://cdn.rebrickable.com/media/parts/elements/6430548.jpg", "90462pr0002|Metallic Gold": "https://cdn.toypro.com/media/cache/tp_product_detail/uploads/images/product/5/8825.webp", "93058b|Flat Silver": "https://img.bricklink.com/ItemImage/PN/95/19807a.png", "93058b|Pearl Gold": "https://img.bricklink.com/ItemImage/PN/115/19807a.png", "93070pr0002|Bright Light Orange": "https://img.bricklink.com/ItemImage/PN/110/93070pb02.png", "93568pat0002|Medium Nougat": "https://img.bricklink.com/ItemImage/PN/150/93568pb02.png", "970c03pr0046|Black": "https://static.toytrust.app/brands/img/lego/elements/970c03pr0046/0.jpg", "970c03pr0196|Black": "https://img.bricklink.com/ItemImage/PN/11/970c00pb0082.png", "970c03pr0238|Black": "https://img.bricklink.com/ItemImage/PN/11/970c00pb0121.png", "970c27pr0045|White": "https://static.toytrust.app/brands/img/lego/elements/970c27pr0045/15.jpg", "970c28pr0219|Blue": "https://img.bricklink.com/ItemImage/PN/7/970c00pb0094.png", "973c01h01pr1480|White": "https://static.toytrust.app/brands/img/lego/elements/973c01h01pr1480/15.jpg", "973c11h12pr1726|Dark Tan": "https://img.bricklink.com/ItemImage/PN/69/973pb0796c01.png", "973c27h03pr1748|White": "https://static.toytrust.app/brands/img/lego/elements/973c27h03pr1748/15.jpg", "98560|White": "https://bricksandgo.com/3734-large_default/lego-98560-brick-2x2x3-with-slope-75-white.jpg"};
+function photoOverride(item) { return PHOTO_OVERRIDES[item.part + '|' + item.colour] || null; }
 function photoCandidates(item) {
   var stored = item.img || '';
   var bl = fallbackImg(item);
