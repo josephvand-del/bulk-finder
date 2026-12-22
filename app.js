@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '131'; // version = total push count (Joseph, Dec 21 2026; was v4.04 at push 127, this relabel is push 128)
+var APP_VERSION = '132'; // version = total push count (Joseph, Dec 21 2026; was v4.04 at push 127, this relabel is push 128)
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -4219,6 +4219,7 @@ function totalPending() {
  * draining pending chunks first so the section exists. */
 function jumpToSection(key) {
   if (!key) return;
+  closeDrawer();
   if (key === 'top') { window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
   var guard = 0;
   while (!sectionBanners[key] && totalPending() > 0 && guard++ < 100) renderNextChunk();
