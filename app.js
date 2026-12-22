@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '137'; // version = total push count (Joseph, Dec 21 2026; was v4.04 at push 127, this relabel is push 128)
+var APP_VERSION = '138'; // version = total push count (Joseph, Dec 21 2026; was v4.04 at push 127, this relabel is push 128)
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -2926,6 +2926,7 @@ var IMPORT_NO_RETRY = { set_not_found: 1, bad_set_num: 1, bad_csv: 1, unauthoriz
  * keys on part+colour and is untouched. */
 async function refreshAllSets() {
   var btn = $('refreshSetsBtn'), msg = $('refreshSetsMsg');
+  if (msg) msg.textContent = 'Starting refresh…';
   if (!sb || !currentUser) { if (msg) msg.textContent = 'Log in first.'; return; }
   var nums = sets.map(function (x) { return x.set_num; }).filter(function (n) { return n && !/^MOC-/i.test(n); });
   // Backup snapshot of current inventories before any overwrite.
@@ -2939,6 +2940,7 @@ async function refreshAllSets() {
     if (msg) msg.textContent = 'Backup failed — refresh aborted, nothing overwritten. Free up space / screenshot this.';
     return;
   }
+  if (!nums.length) { if (msg) msg.textContent = 'No sets to refresh — log in / add a set first.'; return; }
   if (btn) btn.disabled = true;
   var done = 0, failed = [], minifigLots = 0, partial = [];
   for (var i = 0; i < nums.length; i++) {
