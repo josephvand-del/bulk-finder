@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '142'; // version = total push count (Joseph, Dec 21 2026; was v4.04 at push 127, this relabel is push 128)
+var APP_VERSION = '143'; // version = total push count (Joseph, Dec 21 2026; was v4.04 at push 127, this relabel is push 128)
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -2963,8 +2963,18 @@ async function refreshAllSetsInner() {
   }
   if (!nums.length) { if (msg) msg.textContent = 'No sets to refresh — log in / add a set first.'; return; }
   if (btn) btn.disabled = true;
-  var done = 0, failed = [], minifigLots = 0, partial = [];
-  for (var i = 0; i < nums.length; i++) {
+  var done = 0, failed = [], minifigLots = 0, partial = [], doneSet = {};
+  for (var round = 0; round < 4; round++) {
+   if (round > 0) {
+     var waitUntil = Date.now() + 65000;
+     while (Date.now() < waitUntil) {
+       if (msg) msg.textContent = 'Rebrickable rate limit — retrying ' + failed.length + ' failed sets in ' + Math.ceil((waitUntil - Date.now()) / 1000) + 's (round ' + (round + 1) + ' of 4)…';
+       await new Promise(function (r) { setTimeout(r, 1000); });
+     }
+     failed = [];
+   }
+   for (var i = 0; i < nums.length; i++) {
+    if (doneSet[nums[i]]) continue;
     var started = Date.now();
     var tick = setInterval(function () {
       if (msg) msg.textContent = 'Refreshing set ' + (i + 1) + ' of ' + nums.length + ': ' + nums[i] + ' (' + Math.round((Date.now() - started) / 1000) + 's)…';
@@ -2986,10 +2996,12 @@ async function refreshAllSetsInner() {
         if (data.minifig_failed) partial.push(nums[i]);
         INVENTORIES[nums[i]] = data.inventory;
         try { localStorage.setItem('bf:inv:' + nums[i], JSON.stringify(data.inventory)); } catch (e) {}
-        done++;
+        done++; doneSet[nums[i]] = 1;
       } else failed.push(nums[i]);
     } catch (e) { failed.push(nums[i]); }
     clearInterval(tick);
+   }
+   if (!failed.length) break;
   }
   if (btn) btn.disabled = false;
   if (msg) msg.textContent = 'Refreshed ' + done + ' of ' + nums.length + ' sets, ' + minifigLots + ' minifig part lots added.' + (partial.length ? ' Minifig fetch failed for: ' + partial.join(', ') + ' — refresh again to retry those.' : '') + (failed.length ? ' Failed: ' + failed.join(', ') : '');
