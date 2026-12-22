@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '146'; // version = total push count (Joseph, Dec 21 2026; was v4.04 at push 127, this relabel is push 128)
+var APP_VERSION = '147'; // version = total push count (Joseph, Dec 21 2026; was v4.04 at push 127, this relabel is push 128)
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -2965,7 +2965,7 @@ async function refreshAllSetsInner() {
   if (btn) btn.disabled = true;
   var done = 0, failed = [], minifigLots = 0, partial = [], doneSet = {};
   try { (JSON.parse(localStorage.getItem('bf:refreshed') || '[]')).forEach(function (n) { doneSet[n] = 1; }); } catch (e) {}
-  for (var round = 0; round < 10; round++) {
+  for (var round = 0; round < 1; round++) {
    if (round > 0) {
      var waitUntil = Date.now() + 65000;
      while (Date.now() < waitUntil) {
@@ -3005,12 +3005,14 @@ async function refreshAllSetsInner() {
       }
     } catch (e) { failed.push(nums[i] + ' [' + (e && e.message || e) + ']'); }
     clearInterval(tick);
+    if (msg) msg.textContent = 'Set ' + (i + 1) + ' of ' + nums.length + ' done — pausing 15s (Rebrickable limit)…' + (failed.length ? ' Failed so far: ' + failed.join(', ') : '');
     await new Promise(function (r) { setTimeout(r, 15000); });
    }
    if (!failed.length) break;
   }
   if (btn) btn.disabled = false;
-  if (msg) msg.textContent = 'Refreshed ' + done + ' of ' + nums.length + ' sets, ' + minifigLots + ' minifig part lots added.' + (partial.length ? ' Minifig fetch failed for: ' + partial.join(', ') + ' — refresh again to retry those.' : '') + (failed.length ? ' Failed: ' + failed.join(', ') : '');
+  var already = nums.filter(function (n) { return doneSet[n]; }).length - done;
+  if (msg) msg.textContent = 'Refreshed ' + done + ' new + ' + already + ' already done = ' + (done + already) + ' of ' + nums.length + ' sets, ' + minifigLots + ' minifig part lots added.' + (partial.length ? ' Minifig fetch failed for: ' + partial.join(', ') + ' — refresh again to retry those.' : '') + (failed.length ? ' Failed: ' + failed.join(', ') : '');
   renderSets(); renderSetView();
 }
 async function invokeImportSet(body, onRetry) {
