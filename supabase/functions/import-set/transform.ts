@@ -449,6 +449,7 @@ export function transformSet(
 ): AppInventory {
   const setNum = meta.set_num || "";
   const items: AppItem[] = [];
+  const byId = new Map<string, AppItem>();
   let pieces = 0;
 
   for (const row of parts) {
@@ -472,8 +473,15 @@ export function transformSet(
       ? "https://www.lego.com/cdn/product-assets/element.img.lod5photo.192x192/" + elementId + ".jpg"
       : (brickLinkImg(partNum, lego) || String(row.part?.part_img_url || ""));
 
-    items.push({
-      id: idBase + "-" + partNum + "-" + lego,
+    // Merge identical lots (same element+part+colour): minifig
+    // expansion pushes shared body parts once per figure (two miners
+    // = two blue-legs rows), which would show duplicate cards sharing
+    // one progress key. Same id = same physical lot, so sum qty.
+    const lotId = idBase + "-" + partNum + "-" + lego;
+    const existing = byId.get(lotId);
+    if (existing) { existing.qty += qty; pieces += qty; continue; }
+    const item: AppItem = {
+      id: lotId,
       qty,
       dim: deriveDim(partName),
       colour: displayColour(lego),
@@ -482,7 +490,9 @@ export function transformSet(
       cat: categorize(partNum, partName, rbCatName),
       img,
       name: partName,
-    });
+    };
+    byId.set(lotId, item);
+    items.push(item);
     pieces += qty;
   }
 

@@ -354,16 +354,20 @@ Deno.serve(async (req) => {
     // multiplied by how many of that figure the set contains.
     // Failure here never blocks the set import — parts still land.
     let minifigLots = 0;
+    let minifigFigs = 0;
+    let minifigFailed = 0;
     try {
       const figsRes = await rbFetch(RB + "/lego/sets/" + setNum + "/minifigs/?page_size=1000", key);
+      if (!figsRes.ok) minifigFailed++;
       if (figsRes.ok) {
         const figsJson = await figsRes.json();
         for (const fig of figsJson.results || []) {
           const figNum = String(fig.set_num || "");
           const figQty = Number(fig.quantity || 1);
           if (!figNum) continue;
+          minifigFigs++;
           const fpRes = await rbFetch(RB + "/lego/minifigs/" + figNum + "/parts/?page_size=1000&inc_part_details=1&inc_color_details=1", key);
-          if (!fpRes.ok) continue;
+          if (!fpRes.ok) { minifigFailed++; continue; }
           const fpJson = await fpRes.json();
           for (const p of fpJson.results || []) {
             if (p.is_spare) continue;
@@ -372,7 +376,7 @@ Deno.serve(async (req) => {
           }
         }
       }
-    } catch { /* minifig expansion is best-effort; set parts still import */ }
+    } catch { minifigFailed++; /* best-effort: set parts still import, failure is reported, never silent */ }
 
     const inventory = transformSet(meta, parts as never, catById);
 
@@ -397,6 +401,8 @@ Deno.serve(async (req) => {
       lots: inventory.lots,
       pieces: inventory.pieces,
       minifig_lots: minifigLots,
+      minifig_figs: minifigFigs,
+      minifig_failed: minifigFailed,
     });
   } catch (e) {
     if (e instanceof RateLimited) {

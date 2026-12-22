@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '135'; // version = total push count (Joseph, Dec 21 2026; was v4.04 at push 127, this relabel is push 128)
+var APP_VERSION = '136'; // version = total push count (Joseph, Dec 21 2026; was v4.04 at push 127, this relabel is push 128)
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -2928,14 +2928,27 @@ async function refreshAllSets() {
   var btn = $('refreshSetsBtn'), msg = $('refreshSetsMsg');
   if (!sb || !currentUser) { if (msg) msg.textContent = 'Log in first.'; return; }
   var nums = sets.map(function (x) { return x.set_num; }).filter(function (n) { return n && !/^MOC-/i.test(n); });
+  // Backup snapshot of current inventories before any overwrite.
+  try {
+    var backup = {};
+    nums.forEach(function (n) { if (INVENTORIES[n]) backup[n] = INVENTORIES[n]; });
+    localStorage.setItem('bf:inv-backup', JSON.stringify({ at: new Date().toISOString(), inventories: backup }));
+  } catch (e) { /* quota: progress data is untouched either way */ }
   if (btn) btn.disabled = true;
-  var done = 0, failed = [];
+  var done = 0, failed = [], minifigLots = 0, partial = [];
   for (var i = 0; i < nums.length; i++) {
     if (msg) msg.textContent = 'Refreshing ' + (i + 1) + ' of ' + nums.length + ': ' + nums[i] + '…';
     try {
       var res = await invokeImportSet({ set_num: nums[i], refresh: true }, null);
       var data = res && res.data;
-      if (data && data.ok && data.inventory) {
+      if (data && data.ok && data.inventory && data.minifig_lots === undefined) {
+        // Old import-set still deployed: it ignores refresh:true and
+        // returns the cache. Counting that as refreshed would be a
+        // silent false success — fail loudly instead.
+        failed.push(nums[i] + ' (redeploy import-set first)');
+      } else if (data && data.ok && data.inventory) {
+        minifigLots += Number(data.minifig_lots || 0);
+        if (data.minifig_failed) partial.push(nums[i]);
         INVENTORIES[nums[i]] = data.inventory;
         try { localStorage.setItem('bf:inv:' + nums[i], JSON.stringify(data.inventory)); } catch (e) {}
         done++;
@@ -2943,7 +2956,7 @@ async function refreshAllSets() {
     } catch (e) { failed.push(nums[i]); }
   }
   if (btn) btn.disabled = false;
-  if (msg) msg.textContent = 'Refreshed ' + done + ' of ' + nums.length + ' sets.' + (failed.length ? ' Failed: ' + failed.join(', ') : '');
+  if (msg) msg.textContent = 'Refreshed ' + done + ' of ' + nums.length + ' sets, ' + minifigLots + ' minifig part lots added.' + (partial.length ? ' Minifig fetch failed for: ' + partial.join(', ') + ' — refresh again to retry those.' : '') + (failed.length ? ' Failed: ' + failed.join(', ') : '');
   renderSets(); renderSetView();
 }
 async function invokeImportSet(body, onRetry) {
