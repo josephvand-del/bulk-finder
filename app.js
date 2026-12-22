@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '129'; // version = total push count (Joseph, Dec 21 2026; was v4.04 at push 127, this relabel is push 128)
+var APP_VERSION = '130'; // version = total push count (Joseph, Dec 21 2026; was v4.04 at push 127, this relabel is push 128)
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -4214,6 +4214,17 @@ function totalPending() {
 // Render the next batch of cards. The sentinel stays last in the
 // view: sections drain in order — main, semi-covered, covered,
 // Find later — in the same batches.
+
+/* Jump to (v130): dropdown under My sets scrolls to a section,
+ * draining pending chunks first so the section exists. */
+function jumpToSection(key) {
+  if (!key) return;
+  if (key === 'top') { window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
+  var guard = 0;
+  while (!sectionBanners[key] && totalPending() > 0 && guard++ < 100) renderNextChunk();
+  var target = sectionBanners[key] || sectionGrid(key);
+  if (target) target.scrollIntoView({ block: 'start', behavior: 'smooth' });
+}
 function renderNextChunk() {
   var view = $('setView');
   var budget = CARD_CHUNK;
@@ -9779,6 +9790,7 @@ function bindEvents() {
   $('appVersion').textContent = 'v' + APP_VERSION;
   $('soundToggleBtn').addEventListener('click', function () { setSoundOn(!soundOn); });
   var ub = $('undoBtn'); if (ub) ub.addEventListener('click', doUndo); updateUndoBtn();
+  var jt = $('jumpToSelect'); if (jt) jt.addEventListener('change', function () { jumpToSection(jt.value); jt.value = ''; });
   $('scanBtn').addEventListener('click', openScanPicker);
   var buildableBtn = $('buildableBtn');
   if (buildableBtn) buildableBtn.addEventListener('click', openBuildableView);

@@ -803,3 +803,6 @@ img.black-photo { filter: url(#bf-black-gamma); }
 .buildable-budget{display:flex;align-items:center;gap:8px;margin:8px 0}.buildable-budget input{width:90px;padding:8px;font-size:16px}
 
 #buildableBtn{margin-top:22px}
+
+.jump-to-label { display:block; margin:10px 0; font-weight:600; }
+.jump-to-label select { display:block; width:100%; margin-top:4px; padding:10px; font-size:16px; }
