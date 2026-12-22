@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '162'; // version = total push count (Joseph, Dec 21 2026; was v4.04 at push 127, this relabel is push 128)
+var APP_VERSION = '163'; // version = total push count (Joseph, Dec 21 2026; was v4.04 at push 127, this relabel is push 128)
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -1708,9 +1708,9 @@ async function ensureCloudSet(meta) {
       rows.forEach(function (r) {
         if (map.hasOwnProperty(r.part_key)) return;
         var op = (r.part_num || (r.part_key.split('-')[1] || '')).replace(/[a-z]+$/i, '');
-        var oc = r.color_name || r.part_key.split('-').slice(2).join('-');
+        var oc = (r.color_name || '').replace(/_/g, ' ');
         var matches = inv.items.filter(function (it) {
-          return it.part.replace(/[a-z]+$/i, '') === op && it.colour === oc;
+          return (it.id.split('-')[1] || '').replace(/[a-z]+$/i, '') === op && it.colour === oc;
         });
         if (matches.length !== 1) return;
         var lot = matches[0];
