@@ -34,7 +34,7 @@ const CORS = {
 
 // Version marker: every JSON answer carries it, so a drift check is
 // one invoke (or one look at any response) instead of a dashboard dig.
-const FN_VERSION = "3.62";
+const FN_VERSION = "135";
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify({ ...(body as Record<string, unknown>), version: FN_VERSION }), {
@@ -119,7 +119,7 @@ Deno.serve(async (req) => {
     return json({ ok: false, error: "unauthorized", message: "Log in first — importing a set needs an account." }, 401);
   }
 
-  let body: { set_num?: unknown; q?: unknown; csv?: unknown; name?: unknown };
+  let body: { set_num?: unknown; q?: unknown; csv?: unknown; name?: unknown; refresh?: unknown };
   try {
     body = await req.json();
   } catch {
@@ -297,7 +297,7 @@ Deno.serve(async (req) => {
     .select("set_name, year, num_parts, set_img_url, inventory")
     .eq("set_num", setNum)
     .maybeSingle();
-  if (cached) {
+  if (cached && body.refresh !== true) {
     const inv = cached.inventory as { lots?: number; pieces?: number };
     return json({
       ok: true,
@@ -349,6 +349,31 @@ Deno.serve(async (req) => {
       next = pageJson.next || null;
     }
 
+    // 4. Minifigs (v135): the parts list omits figure bodies.
+    // Expand each figure into its parts (torso/legs/head/hair/…)
+    // multiplied by how many of that figure the set contains.
+    // Failure here never blocks the set import — parts still land.
+    let minifigLots = 0;
+    try {
+      const figsRes = await rbFetch(RB + "/lego/sets/" + setNum + "/minifigs/?page_size=1000", key);
+      if (figsRes.ok) {
+        const figsJson = await figsRes.json();
+        for (const fig of figsJson.results || []) {
+          const figNum = String(fig.set_num || "");
+          const figQty = Number(fig.quantity || 1);
+          if (!figNum) continue;
+          const fpRes = await rbFetch(RB + "/lego/minifigs/" + figNum + "/parts/?page_size=1000&inc_part_details=1&inc_color_details=1", key);
+          if (!fpRes.ok) continue;
+          const fpJson = await fpRes.json();
+          for (const p of fpJson.results || []) {
+            if (p.is_spare) continue;
+            parts.push({ ...p, quantity: Number(p.quantity || 1) * figQty, is_spare: false });
+            minifigLots++;
+          }
+        }
+      }
+    } catch { /* minifig expansion is best-effort; set parts still import */ }
+
     const inventory = transformSet(meta, parts as never, catById);
 
     const { error: upErr } = await sb.from("set_inventories").upsert({
@@ -371,6 +396,7 @@ Deno.serve(async (req) => {
       inventory,
       lots: inventory.lots,
       pieces: inventory.pieces,
+      minifig_lots: minifigLots,
     });
   } catch (e) {
     if (e instanceof RateLimited) {

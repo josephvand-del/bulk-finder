@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '134'; // version = total push count (Joseph, Dec 21 2026; was v4.04 at push 127, this relabel is push 128)
+var APP_VERSION = '135'; // version = total push count (Joseph, Dec 21 2026; was v4.04 at push 127, this relabel is push 128)
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -1190,6 +1190,7 @@ var SEED_SET = {
  * import-set Edge Function writes the row the first time a set is
  * imported, and any device can read it after that (public read). */
 var INVENTORIES = { '8961-1': INVENTORY_8961 };
+try { Object.keys(localStorage).forEach(function (k) { if (k.indexOf('bf:inv:') === 0) INVENTORIES[k.slice(7)] = JSON.parse(localStorage.getItem(k)); }); } catch (e) {}
 function getInventory(setNum) { return INVENTORIES[setNum] || null; }
 
 async function fetchSetInventory(setNum) {
@@ -2919,6 +2920,32 @@ function importErrorText(res, errBody) {
 // 75419-1 import died exactly like that once at the edge after ~35s
 // and worked on a manual retry) — gets ONE automatic retry.
 var IMPORT_NO_RETRY = { set_not_found: 1, bad_set_num: 1, bad_csv: 1, unauthorized: 1, no_api_key: 1, rate_limited: 1 };
+
+/* Full refresh (v135): re-import every tracked set with
+ * refresh:true so minifig body parts land. Progress (found/kinda)
+ * keys on part+colour and is untouched. */
+async function refreshAllSets() {
+  var btn = $('refreshSetsBtn'), msg = $('refreshSetsMsg');
+  if (!sb || !currentUser) { if (msg) msg.textContent = 'Log in first.'; return; }
+  var nums = sets.map(function (x) { return x.set_num; }).filter(function (n) { return n && !/^MOC-/i.test(n); });
+  if (btn) btn.disabled = true;
+  var done = 0, failed = [];
+  for (var i = 0; i < nums.length; i++) {
+    if (msg) msg.textContent = 'Refreshing ' + (i + 1) + ' of ' + nums.length + ': ' + nums[i] + '…';
+    try {
+      var res = await invokeImportSet({ set_num: nums[i], refresh: true }, null);
+      var data = res && res.data;
+      if (data && data.ok && data.inventory) {
+        INVENTORIES[nums[i]] = data.inventory;
+        try { localStorage.setItem('bf:inv:' + nums[i], JSON.stringify(data.inventory)); } catch (e) {}
+        done++;
+      } else failed.push(nums[i]);
+    } catch (e) { failed.push(nums[i]); }
+  }
+  if (btn) btn.disabled = false;
+  if (msg) msg.textContent = 'Refreshed ' + done + ' of ' + nums.length + ' sets.' + (failed.length ? ' Failed: ' + failed.join(', ') : '');
+  renderSets(); renderSetView();
+}
 async function invokeImportSet(body, onRetry) {
   var lastRes = null;
   for (var attempt = 0; attempt < 2; attempt++) {
@@ -9802,6 +9829,7 @@ function bindEvents() {
   $('appVersion').textContent = 'v' + APP_VERSION;
   $('soundToggleBtn').addEventListener('click', function () { setSoundOn(!soundOn); });
   var ub = $('undoBtn'); if (ub) ub.addEventListener('click', doUndo); updateUndoBtn();
+  var rb = $('refreshSetsBtn'); if (rb) rb.addEventListener('click', refreshAllSets);
   var jt = $('jumpToSelect'); if (jt) jt.addEventListener('change', function () { jumpToSection(jt.value); jt.value = ''; });
   $('scanBtn').addEventListener('click', openScanPicker);
   var buildableBtn = $('buildableBtn');
