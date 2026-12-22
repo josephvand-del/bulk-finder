@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '143'; // version = total push count (Joseph, Dec 21 2026; was v4.04 at push 127, this relabel is push 128)
+var APP_VERSION = '144'; // version = total push count (Joseph, Dec 21 2026; was v4.04 at push 127, this relabel is push 128)
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -2964,11 +2964,11 @@ async function refreshAllSetsInner() {
   if (!nums.length) { if (msg) msg.textContent = 'No sets to refresh — log in / add a set first.'; return; }
   if (btn) btn.disabled = true;
   var done = 0, failed = [], minifigLots = 0, partial = [], doneSet = {};
-  for (var round = 0; round < 4; round++) {
+  for (var round = 0; round < 10; round++) {
    if (round > 0) {
      var waitUntil = Date.now() + 65000;
      while (Date.now() < waitUntil) {
-       if (msg) msg.textContent = 'Rebrickable rate limit — retrying ' + failed.length + ' failed sets in ' + Math.ceil((waitUntil - Date.now()) / 1000) + 's (round ' + (round + 1) + ' of 4)…';
+       if (msg) msg.textContent = 'Rebrickable rate limit — retrying ' + failed.length + ' failed sets in ' + Math.ceil((waitUntil - Date.now()) / 1000) + 's (round ' + (round + 1) + ' of 10)…';
        await new Promise(function (r) { setTimeout(r, 1000); });
      }
      failed = [];
@@ -3000,6 +3000,7 @@ async function refreshAllSetsInner() {
       } else failed.push(nums[i]);
     } catch (e) { failed.push(nums[i]); }
     clearInterval(tick);
+    await new Promise(function (r) { setTimeout(r, 15000); });
    }
    if (!failed.length) break;
   }
