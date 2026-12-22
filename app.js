@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '144'; // version = total push count (Joseph, Dec 21 2026; was v4.04 at push 127, this relabel is push 128)
+var APP_VERSION = '145'; // version = total push count (Joseph, Dec 21 2026; was v4.04 at push 127, this relabel is push 128)
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -2964,6 +2964,7 @@ async function refreshAllSetsInner() {
   if (!nums.length) { if (msg) msg.textContent = 'No sets to refresh — log in / add a set first.'; return; }
   if (btn) btn.disabled = true;
   var done = 0, failed = [], minifigLots = 0, partial = [], doneSet = {};
+  try { (JSON.parse(localStorage.getItem('bf:refreshed') || '[]')).forEach(function (n) { doneSet[n] = 1; }); } catch (e) {}
   for (var round = 0; round < 10; round++) {
    if (round > 0) {
      var waitUntil = Date.now() + 65000;
@@ -2997,6 +2998,7 @@ async function refreshAllSetsInner() {
         INVENTORIES[nums[i]] = data.inventory;
         try { localStorage.setItem('bf:inv:' + nums[i], JSON.stringify(data.inventory)); } catch (e) {}
         done++; doneSet[nums[i]] = 1;
+        try { localStorage.setItem('bf:refreshed', JSON.stringify(Object.keys(doneSet))); } catch (e) {}
       } else failed.push(nums[i]);
     } catch (e) { failed.push(nums[i]); }
     clearInterval(tick);
