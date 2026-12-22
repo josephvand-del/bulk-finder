@@ -34,7 +34,7 @@ const CORS = {
 
 // Version marker: every JSON answer carries it, so a drift check is
 // one invoke (or one look at any response) instead of a dashboard dig.
-const FN_VERSION = "148";
+const FN_VERSION = "157";
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify({ ...(body as Record<string, unknown>), version: FN_VERSION }), {

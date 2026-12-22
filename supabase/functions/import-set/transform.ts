@@ -48,7 +48,7 @@
 // wheel/tyre dims are millimetres, never "21 x 6 studs".
 
 export interface RbPart {
-  part?: { part_num?: string; name?: string; part_cat_id?: number; part_img_url?: string };
+  part?: { part_num?: string; name?: string; part_cat_id?: number; part_img_url?: string; external_ids?: { BrickLink?: string[] } };
   color?: { id?: number; name?: string };
   quantity?: number;
   is_spare?: boolean;
@@ -429,6 +429,7 @@ export interface AppItem {
   tier: number;
   cat: string;
   img: string;
+  bl?: string;
   name: string;
 }
 
@@ -489,6 +490,7 @@ export function transformSet(
       tier: 2,
       cat: categorize(partNum, partName, rbCatName),
       img,
+      bl: (row.part?.external_ids?.BrickLink || [])[0] || undefined,
       name: partName,
     };
     byId.set(lotId, item);
