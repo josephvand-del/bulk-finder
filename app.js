@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '155'; // version = total push count (Joseph, Dec 21 2026; was v4.04 at push 127, this relabel is push 128)
+var APP_VERSION = '156'; // version = total push count (Joseph, Dec 21 2026; was v4.04 at push 127, this relabel is push 128)
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -3826,6 +3826,14 @@ function cardUnitPrice(item) {
   var c = loadPriceCache()[priceCacheKey(partNumOf(item), bl, false)];
   return (c && typeof c.usd === 'number' && c.usd > 0) ? c.usd : undefined;
 }
+var noPhotoIds = {};
+try { (JSON.parse(localStorage.getItem('bf:nophoto') || '[]')).forEach(function (k) { noPhotoIds[k] = 1; }); } catch (e) {}
+function markNoPhoto(item) {
+  var k = partKeyOf(item);
+  if (noPhotoIds[k]) return;
+  noPhotoIds[k] = 1;
+  try { localStorage.setItem('bf:nophoto', JSON.stringify(Object.keys(noPhotoIds))); } catch (e) {}
+}
 function sortViewList(list) {
   var arr = list.slice();
   var byKey = function (a, b) { var ka = partKeyOf(a), kb = partKeyOf(b); return ka < kb ? -1 : ka > kb ? 1 : 0; };
@@ -3862,7 +3870,7 @@ function sortViewList(list) {
       }
       return bySize(a, b);
     });
-    return arr;
+    return arr.filter(function (x) { return !noPhotoIds[partKeyOf(x)]; }).concat(arr.filter(function (x) { return noPhotoIds[partKeyOf(x)]; }));
   }
   if (viewSort === 'needDesc' || viewSort === 'needAsc') {
     // Need sorts (v3.52): order by the pieces still to find — the
@@ -3874,7 +3882,7 @@ function sortViewList(list) {
       if (d !== 0) return d;
       return bySize(a, b);
     });
-    return arr;
+    return arr.filter(function (x) { return !noPhotoIds[partKeyOf(x)]; }).concat(arr.filter(function (x) { return noPhotoIds[partKeyOf(x)]; }));
   }
   arr.sort(function (a, b) {
     if (viewSort === 'volDesc') {
@@ -3892,7 +3900,7 @@ function sortViewList(list) {
     }
     return bySize(a, b);
   });
-  return arr;
+  return arr.filter(function (x) { return !noPhotoIds[partKeyOf(x)]; }).concat(arr.filter(function (x) { return noPhotoIds[partKeyOf(x)]; }));
 }
 /* ---------- Price sorts (v3.44) ----------
  * Audit (Joseph: price sort showed the same order as smallest to
@@ -5348,6 +5356,7 @@ function buildCard(item) {
     photoIdx++;
     if (photoIdx < photoUrls.length && img.src !== photoUrls[photoIdx]) { img.src = photoUrls[photoIdx]; return; }
     img.style.display = 'none';
+    markNoPhoto(item);
     photo.appendChild(el('div', 'photo-fallback', 'Part ' + partNumOf(item)));
   });
   // Tap the photo (not the counter) to open the carousel of reference
