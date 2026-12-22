@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '164'; // version = total push count (Joseph, Dec 21 2026; was v4.04 at push 127, this relabel is push 128)
+var APP_VERSION = '165'; // version = total push count (Joseph, Dec 21 2026; was v4.04 at push 127, this relabel is push 128)
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -706,7 +706,20 @@ var LS = {
     } catch (e) { return fallback; }
   },
   set: function (k, v) {
-    try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* storage full/blocked: taps still work in memory */ }
+    try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {
+      // v165: quota full silently ate kinda/find-later saves. Purge
+      // cached inventories (they reload from Supabase) and retry once;
+      // if still failing, say so visibly instead of pretending.
+      try {
+        Object.keys(localStorage).forEach(function (key) {
+          if (key.indexOf('bf:inv:') === 0) localStorage.removeItem(key);
+        });
+        localStorage.setItem(k, JSON.stringify(v));
+      } catch (e2) {
+        var el2 = document.getElementById('syncStatus');
+        if (el2) { el2.hidden = false; el2.textContent = '⚠️ Phone storage full — changes may not save'; }
+      }
+    }
   },
   remove: function (k) {
     try { localStorage.removeItem(k); } catch (e) { /* already gone */ }
@@ -1190,11 +1203,15 @@ var SEED_SET = {
  * import-set Edge Function writes the row the first time a set is
  * imported, and any device can read it after that (public read). */
 var INVENTORIES = { '8961-1': INVENTORY_8961 };
-try { Object.keys(localStorage).forEach(function (k) { if (k.indexOf('bf:inv:') === 0) INVENTORIES[k.slice(7)] = JSON.parse(localStorage.getItem(k)); }); } catch (e) {}
+try { Object.keys(localStorage).forEach(function (k) { if (k.indexOf('bf:inv:') === 0) { INVENTORIES[k.slice(7)] = JSON.parse(localStorage.getItem(k)); localStorage.removeItem(k); } }); } catch (e) {}
 function getInventory(setNum) { return INVENTORIES[setNum] || null; }
 
+var cloudInvFetched = {};
 async function fetchSetInventory(setNum) {
-  if (INVENTORIES[setNum]) return INVENTORIES[setNum];
+  // 8961 counts now key on the Rebrickable inventory; the baked list
+  // must not win over the cloud cache after the bf:inv purge.
+  if (INVENTORIES[setNum] && !(setNum === '8961-1' && !cloudInvFetched[setNum])) return INVENTORIES[setNum];
+  cloudInvFetched[setNum] = true;
   if (!sb) return null;
   var res = await sb.from('set_inventories').select('inventory, set_img_url').eq('set_num', setNum).maybeSingle();
   if (res.error || !res.data || !res.data.inventory) return null;
