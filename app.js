@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '132'; // version = total push count (Joseph, Dec 21 2026; was v4.04 at push 127, this relabel is push 128)
+var APP_VERSION = '133'; // version = total push count (Joseph, Dec 21 2026; was v4.04 at push 127, this relabel is push 128)
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -4221,8 +4221,14 @@ function jumpToSection(key) {
   if (!key) return;
   closeDrawer();
   if (key === 'top') { window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
-  var guard = 0;
-  while (!sectionBanners[key] && totalPending() > 0 && guard++ < 100) renderNextChunk();
+  // v133: render ONLY the target section, fully — never drain
+  // everything above it (all-sets view = thousands of cards).
+  var queue = pendingFor(key);
+  var grid = ensureSectionGrid(key);
+  while (queue.length) grid.appendChild(buildCard(queue.shift()));
+  var view = $('setView');
+  if (viewSentinel) view.appendChild(viewSentinel);
+  updateViewMore();
   var target = sectionBanners[key] || sectionGrid(key);
   if (target) target.scrollIntoView({ block: 'start', behavior: 'smooth' });
 }
