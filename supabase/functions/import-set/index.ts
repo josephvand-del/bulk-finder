@@ -34,7 +34,7 @@ const CORS = {
 
 // Version marker: every JSON answer carries it, so a drift check is
 // one invoke (or one look at any response) instead of a dashboard dig.
-const FN_VERSION = "137";
+const FN_VERSION = "148";
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify({ ...(body as Record<string, unknown>), version: FN_VERSION }), {
@@ -336,7 +336,7 @@ Deno.serve(async (req) => {
 
     // 3. Parts, page by page (page_size caps at 1000; a big set needs a few).
     const parts: unknown[] = [];
-    let next: string | null = RB + "/lego/sets/" + setNum + "/parts/?page_size=1000&inc_part_details=1&inc_color_details=1";
+    let next: string | null = RB + "/lego/sets/" + setNum + "/parts/?page_size=1000&inc_part_details=1&inc_color_details=1&inc_minifig_parts=1";
     let pages = 0;
     while (next && pages < 20) {
       pages++;
@@ -349,39 +349,13 @@ Deno.serve(async (req) => {
       next = pageJson.next || null;
     }
 
-    // 4. Minifigs (v135): the parts list omits figure bodies.
-    // Expand each figure into its parts (torso/legs/head/hair/…)
-    // multiplied by how many of that figure the set contains.
-    // Failure here never blocks the set import — parts still land.
-    let minifigLots = 0;
-    let minifigFigs = 0;
-    let minifigFailed = 0;
-    try {
-      const figsRes = await rbFetch(RB + "/lego/sets/" + setNum + "/minifigs/?page_size=1000", key);
-      if (!figsRes.ok) minifigFailed++;
-      if (figsRes.ok) {
-        const figsJson = await figsRes.json();
-        for (const fig of figsJson.results || []) {
-          const figNum = String(fig.set_num || "");
-          const figQty = Number(fig.quantity || 1);
-          if (!figNum) continue;
-          minifigFigs++;
-          const fpRes = await rbFetch(RB + "/lego/minifigs/" + figNum + "/parts/?page_size=1000&inc_part_details=1&inc_color_details=1", key);
-          if (!fpRes.ok) { minifigFailed++; continue; }
-          const fpJson = await fpRes.json();
-          for (const p of fpJson.results || []) {
-            if (p.is_spare) continue;
-            parts.push({ ...p, quantity: Number(p.quantity || 1) * figQty, is_spare: false });
-            minifigLots++;
-          }
-        }
-      }
-    } catch { minifigFailed++; /* best-effort: set parts still import, failure is reported, never silent */ }
+    // 4. Minifigs (v148): inc_minifig_parts=1 on the parts call
+    // above includes figure body parts in ONE call. The old
+    // per-figure expansion made 6-15 calls/set and timed out.
+    const minifigLots = (parts as { part?: { name?: string } }[]).filter((p) => /^(torso|legs|hips|head|hair|headwear|minifig)\b/i.test(p.part?.name || "")).length;
+    const minifigFigs = 0;
+    const minifigFailed = 0;
 
-    // v137: a partial minifig fetch must not cache as complete.
-    if (minifigFailed > 0) {
-      return json({ ok: false, error: "minifig_incomplete", message: "Minifig parts for " + setNum + " didn't fully load (" + minifigFailed + " failed). Nothing was saved — try again in a minute.", minifig_failed: minifigFailed }, 502);
-    }
     const inventory = transformSet(meta, parts as never, catById);
 
     const { error: upErr } = await sb.from("set_inventories").upsert({
