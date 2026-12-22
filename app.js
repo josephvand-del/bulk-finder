@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '133'; // version = total push count (Joseph, Dec 21 2026; was v4.04 at push 127, this relabel is push 128)
+var APP_VERSION = '134'; // version = total push count (Joseph, Dec 21 2026; was v4.04 at push 127, this relabel is push 128)
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -943,6 +943,11 @@ function isMinifigPart(item) {
   if (/minifig/i.test(item.cat || '')) return true;
   if (/minifig/i.test(item.dim || '')) return true;
   if (/^minifig\b/i.test(item.name || '')) return true;
+  // v134 audit (65 cached sets, 19,665 lots): body parts present
+  // as lots were already in via cat, but name-only body parts
+  // (Torso/Legs/Hips/Head/Hair/Headwear) now count too. Prints,
+  // creature heads and plate arms stay out.
+  if (/^(torso|legs|hips|head|hair|headwear)\b/i.test(item.name || '')) return true;
   return false;
 }
 function viewSectionFor(item) {
