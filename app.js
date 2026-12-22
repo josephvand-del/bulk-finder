@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '157'; // version = total push count (Joseph, Dec 21 2026; was v4.04 at push 127, this relabel is push 128)
+var APP_VERSION = '158'; // version = total push count (Joseph, Dec 21 2026; was v4.04 at push 127, this relabel is push 128)
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -2964,7 +2964,7 @@ async function refreshAllSetsInner() {
   if (!nums.length) { if (msg) msg.textContent = 'No sets to refresh — log in / add a set first.'; return; }
   if (btn) btn.disabled = true;
   var done = 0, failed = [], minifigLots = 0, partial = [], doneSet = {};
-  try { (JSON.parse(localStorage.getItem('bf:refreshed') || '[]')).forEach(function (n) { doneSet[n] = 1; }); } catch (e) {}
+  try { (JSON.parse(localStorage.getItem('bf:refreshed-bl') || '[]')).forEach(function (n) { doneSet[n] = 1; }); } catch (e) {}
   for (var round = 0; round < 1; round++) {
    if (round > 0) {
      var waitUntil = Date.now() + 65000;
@@ -2998,7 +2998,7 @@ async function refreshAllSetsInner() {
         INVENTORIES[nums[i]] = data.inventory;
         try { localStorage.setItem('bf:inv:' + nums[i], JSON.stringify(data.inventory)); } catch (e) {}
         done++; doneSet[nums[i]] = 1;
-        try { localStorage.setItem('bf:refreshed', JSON.stringify(Object.keys(doneSet))); } catch (e) {}
+        try { localStorage.setItem('bf:refreshed-bl', JSON.stringify(Object.keys(doneSet))); } catch (e) {}
       } else {
         var eb = await readFnError(res);
         failed.push(nums[i] + ' [' + ((eb && (eb.error || eb.message)) || (res && res.error && res.error.message) || 'unknown') + ']');
@@ -4738,7 +4738,11 @@ function photoCandidates(item) {
   var elementId = (idParts.length > 2 && /^\d{6,7}$/.test(idParts[0]) && idParts[0] !== pn) ? idParts[0] : '';
   var rbElement = elementId ? 'https://cdn.rebrickable.com/media/parts/elements/' + elementId + '.jpg' : '';
   var ldraw = 'https://cdn.rebrickable.com/media/parts/ldraw/0/' + pn + '.png';
-  [primaryImg(item), rbElement, stored, bl, ldraw].forEach(function (u) { if (u && out.indexOf(u) < 0) out.push(u); });
+  var blGuess = '';
+  var blc = brickLinkColourId(item);
+  var blp = brickLinkPartNum(pn);
+  if (blc !== undefined && blp) blGuess = 'https://img.bricklink.com/ItemImage/PN/' + blc + '/' + blp + '.png';
+  [primaryImg(item), rbElement, stored, bl, blGuess, ldraw].forEach(function (u) { if (u && out.indexOf(u) < 0) out.push(u); });
   return out;
 }
 
