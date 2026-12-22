@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '145'; // version = total push count (Joseph, Dec 21 2026; was v4.04 at push 127, this relabel is push 128)
+var APP_VERSION = '146'; // version = total push count (Joseph, Dec 21 2026; was v4.04 at push 127, this relabel is push 128)
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -2999,8 +2999,11 @@ async function refreshAllSetsInner() {
         try { localStorage.setItem('bf:inv:' + nums[i], JSON.stringify(data.inventory)); } catch (e) {}
         done++; doneSet[nums[i]] = 1;
         try { localStorage.setItem('bf:refreshed', JSON.stringify(Object.keys(doneSet))); } catch (e) {}
-      } else failed.push(nums[i]);
-    } catch (e) { failed.push(nums[i]); }
+      } else {
+        var eb = await readFnError(res);
+        failed.push(nums[i] + ' [' + ((eb && (eb.error || eb.message)) || (res && res.error && res.error.message) || 'unknown') + ']');
+      }
+    } catch (e) { failed.push(nums[i] + ' [' + (e && e.message || e) + ']'); }
     clearInterval(tick);
     await new Promise(function (r) { setTimeout(r, 15000); });
    }
