@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '4.04';
+var APP_VERSION = '128'; // version = total push count (Joseph, Dec 21 2026; was v4.04 at push 127, this relabel is push 128)
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
