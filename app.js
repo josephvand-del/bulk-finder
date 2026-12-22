@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '128'; // version = total push count (Joseph, Dec 21 2026; was v4.04 at push 127, this relabel is push 128)
+var APP_VERSION = '129'; // version = total push count (Joseph, Dec 21 2026; was v4.04 at push 127, this relabel is push 128)
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -936,6 +936,10 @@ function kindaSectionFor(item) {
 // within a section. Single-set views unchanged from v3.67.
 function isMinifigPart(item) {
   if (!item) return false;
+  // v129: Weapon Spike (64727) is a vehicle spike, not held by a
+  // minifig — the Weapon* name rule filed it under Minifig /
+  // Accessories, and this section trusted that category blindly.
+  if (/^weapon spike\b/i.test(item.name || '')) return false;
   if (/minifig/i.test(item.cat || '')) return true;
   if (/minifig/i.test(item.dim || '')) return true;
   if (/^minifig\b/i.test(item.name || '')) return true;
