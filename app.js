@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '138'; // version = total push count (Joseph, Dec 21 2026; was v4.04 at push 127, this relabel is push 128)
+var APP_VERSION = '139'; // version = total push count (Joseph, Dec 21 2026; was v4.04 at push 127, this relabel is push 128)
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -2919,7 +2919,7 @@ function importErrorText(res, errBody) {
 // thrown network error, or a gateway failure with no error body (the
 // 75419-1 import died exactly like that once at the edge after ~35s
 // and worked on a manual retry) — gets ONE automatic retry.
-var IMPORT_NO_RETRY = { set_not_found: 1, bad_set_num: 1, bad_csv: 1, unauthorized: 1, no_api_key: 1, rate_limited: 1 };
+var IMPORT_NO_RETRY = { set_not_found: 1, bad_set_num: 1, bad_csv: 1, unauthorized: 1, no_api_key: 1, rate_limited: 1, minifig_incomplete: 1 };
 
 /* Full refresh (v135): re-import every tracked set with
  * refresh:true so minifig body parts land. Progress (found/kinda)
@@ -2944,9 +2944,16 @@ async function refreshAllSets() {
   if (btn) btn.disabled = true;
   var done = 0, failed = [], minifigLots = 0, partial = [];
   for (var i = 0; i < nums.length; i++) {
-    if (msg) msg.textContent = 'Refreshing ' + (i + 1) + ' of ' + nums.length + ': ' + nums[i] + '…';
+    var started = Date.now();
+    var tick = setInterval(function () {
+      if (msg) msg.textContent = 'Refreshing set ' + (i + 1) + ' of ' + nums.length + ': ' + nums[i] + ' (' + Math.round((Date.now() - started) / 1000) + 's)…';
+    }, 1000);
+    if (msg) msg.textContent = 'Refreshing set ' + (i + 1) + ' of ' + nums.length + ': ' + nums[i] + '…';
     try {
-      var res = await invokeImportSet({ set_num: nums[i], refresh: true }, null);
+      var res = await Promise.race([
+        sb.functions.invoke('import-set', { body: { set_num: nums[i], refresh: true } }),
+        new Promise(function (_, rej) { setTimeout(function () { rej(new Error('timeout')); }, 90000); })
+      ]);
       var data = res && res.data;
       if (data && data.ok && data.inventory && data.minifig_lots === undefined) {
         // Old import-set still deployed: it ignores refresh:true and
@@ -2961,6 +2968,7 @@ async function refreshAllSets() {
         done++;
       } else failed.push(nums[i]);
     } catch (e) { failed.push(nums[i]); }
+    clearInterval(tick);
   }
   if (btn) btn.disabled = false;
   if (msg) msg.textContent = 'Refreshed ' + done + ' of ' + nums.length + ' sets, ' + minifigLots + ' minifig part lots added.' + (partial.length ? ' Minifig fetch failed for: ' + partial.join(', ') + ' — refresh again to retry those.' : '') + (failed.length ? ' Failed: ' + failed.join(', ') : '');
