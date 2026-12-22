@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '152'; // version = total push count (Joseph, Dec 21 2026; was v4.04 at push 127, this relabel is push 128)
+var APP_VERSION = '153'; // version = total push count (Joseph, Dec 21 2026; was v4.04 at push 127, this relabel is push 128)
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -4719,9 +4719,19 @@ function photoCandidates(item) {
   var bl = fallbackImg(item);
   var out = [];
   var pn = partNumOf(item);
+  // Rebrickable's element photo is the exact part in the exact colour
+  // WITH its print (element id = first lot-id segment, 6-7 digits;
+  // MOC lots repeat the part number there, which is not an element).
+  // It must come before the LDraw base-part render: v152 showed a
+  // plain yellow head for printed head 3626bpr0500, which hides the
+  // print he is hunting for. If Rebrickable has no such photo the
+  // error handler simply walks to the next candidate.
+  var idParts = String((item && item.id) || '').split('-');
+  var elementId = (idParts.length > 2 && /^\d{6,7}$/.test(idParts[0]) && idParts[0] !== pn) ? idParts[0] : '';
+  var rbElement = elementId ? 'https://cdn.rebrickable.com/media/parts/elements/' + elementId + '.jpg' : '';
   var ldraw = 'https://cdn.rebrickable.com/media/parts/ldraw/0/' + pn + '.png';
   var ldrawBase = 'https://cdn.rebrickable.com/media/parts/ldraw/0/' + pn.replace(/(pr|pat)\d+$/, '') + '.png';
-  [primaryImg(item), stored, bl, ldraw, ldrawBase].forEach(function (u) { if (u && out.indexOf(u) < 0) out.push(u); });
+  [primaryImg(item), rbElement, stored, bl, ldraw, ldrawBase].forEach(function (u) { if (u && out.indexOf(u) < 0) out.push(u); });
   return out;
 }
 
