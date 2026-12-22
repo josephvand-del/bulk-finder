@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '141'; // version = total push count (Joseph, Dec 21 2026; was v4.04 at push 127, this relabel is push 128)
+var APP_VERSION = '142'; // version = total push count (Joseph, Dec 21 2026; was v4.04 at push 127, this relabel is push 128)
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -2946,7 +2946,9 @@ async function refreshAllSets() { try { await refreshAllSetsInner(); } catch (e)
 async function refreshAllSetsInner() {
   var btn = $('refreshSetsBtn'), msg = $('refreshSetsMsg');
   if (msg) msg.textContent = 'Starting refresh…';
-  if (!sb || !currentUser) { if (msg) msg.textContent = 'Log in first.'; return; }
+  if (!sb) { if (msg) msg.textContent = 'Log in first.'; return; }
+  var sess = await sb.auth.getSession();
+  if (!sess || !sess.data || !sess.data.session) { if (msg) msg.textContent = 'Log in first.'; return; }
   var nums = sets.map(function (x) { return x.set_num; }).filter(function (n) { return n && !/^MOC-/i.test(n); });
   // Backup snapshot before any overwrite (v140): IndexedDB, not
   // localStorage — full inventories are megabytes and stringifying
