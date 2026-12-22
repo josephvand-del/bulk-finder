@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '161'; // version = total push count (Joseph, Dec 21 2026; was v4.04 at push 127, this relabel is push 128)
+var APP_VERSION = '162'; // version = total push count (Joseph, Dec 21 2026; was v4.04 at push 127, this relabel is push 128)
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -1630,10 +1630,10 @@ async function createCloudSet(meta) {
 }
 
 async function fetchCloudParts(userSetId) {
-  var res = await sb.from('set_parts').select('part_key,qty_remaining,kinda_qty').eq('user_set_id', userSetId);
+  var res = await sb.from('set_parts').select('part_key,qty_remaining,kinda_qty,qty_needed,part_num,color_name').eq('user_set_id', userSetId);
   if (res.error && isKindaColumnMissing(res.error)) {
     kindaCloudAvailable = false;
-    res = await sb.from('set_parts').select('part_key,qty_remaining').eq('user_set_id', userSetId);
+    res = await sb.from('set_parts').select('part_key,qty_remaining,qty_needed,part_num,color_name').eq('user_set_id', userSetId);
   } else if (!res.error) kindaCloudAvailable = true;
   if (res.error) { console.warn('set_parts fetch failed', res.error); return null; }
   return res.data || [];
@@ -1699,6 +1699,36 @@ async function ensureCloudSet(meta) {
           map[r.part_key] = Math.min(cloudRem, (typeof local[r.part_key] === 'number' ? local[r.part_key] : cloudRem));
         }
       });
+      // v162 orphan recovery: rows whose part_key is no longer in the
+      // inventory (refresh changed element/variant IDs, e.g. 8961
+      // baked->Rebrickable) carry Joseph's real found/kinda counts.
+      // Map by normalized part+colour (variant letter stripped),
+      // unique matches only; ambiguous orphans are left untouched.
+      var orphanKinda = {};
+      rows.forEach(function (r) {
+        if (map.hasOwnProperty(r.part_key)) return;
+        var op = (r.part_num || (r.part_key.split('-')[1] || '')).replace(/[a-z]+$/i, '');
+        var oc = r.color_name || r.part_key.split('-').slice(2).join('-');
+        var matches = inv.items.filter(function (it) {
+          return it.part.replace(/[a-z]+$/i, '') === op && it.colour === oc;
+        });
+        if (matches.length !== 1) return;
+        var lot = matches[0];
+        var needed = typeof r.qty_needed === 'number' ? r.qty_needed : lot.qty;
+        var found = Math.max(0, needed - Math.max(0, r.qty_remaining));
+        var rem = Math.max(0, lot.qty - found);
+        map[lot.id] = Math.min(map[lot.id], rem);
+        if (typeof r.kinda_qty === 'number' && r.kinda_qty > 0) {
+          orphanKinda[lot.id] = Math.max(orphanKinda[lot.id] || 0, r.kinda_qty);
+        }
+      });
+      if (Object.keys(orphanKinda).length) {
+        var kmap2 = loadKinda(meta.set_num);
+        Object.keys(orphanKinda).forEach(function (k) {
+          kmap2[k] = Math.max(kmap2[k] || 0, orphanKinda[k]);
+        });
+        saveKinda(meta.set_num);
+      }
       remainingBySet[meta.set_num] = map;
       saveCounts(meta.set_num, map);
       adoptCloudKinda(meta, rows, true);

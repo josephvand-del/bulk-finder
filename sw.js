@@ -3,7 +3,7 @@
 // fallback for when the phone is offline.
 // Scope: this file lives at /bulk-finder/sw.js, so it controls
 // /bulk-finder/ and nothing else.
-var CACHE = 'bulk-finder-v161';
+var CACHE = 'bulk-finder-v162';
 var APP_FILES = [
   './',
   'index.html',
