@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '149'; // version = total push count (Joseph, Dec 21 2026; was v4.04 at push 127, this relabel is push 128)
+var APP_VERSION = '150'; // version = total push count (Joseph, Dec 21 2026; was v4.04 at push 127, this relabel is push 128)
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -4718,7 +4718,8 @@ function photoCandidates(item) {
   var stored = item.img || '';
   var bl = fallbackImg(item);
   var out = [];
-  [primaryImg(item), stored, bl].forEach(function (u) { if (u && out.indexOf(u) < 0) out.push(u); });
+  var ldraw = 'https://cdn.rebrickable.com/media/parts/ldraw/0/' + partNumOf(item) + '.png';
+  [primaryImg(item), stored, bl, ldraw].forEach(function (u) { if (u && out.indexOf(u) < 0) out.push(u); });
   return out;
 }
 
