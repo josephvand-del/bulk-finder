@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '4.03';
+var APP_VERSION = '4.04';
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -934,7 +934,16 @@ function kindaSectionFor(item) {
 // each section's merged cards once under the active filters/sort —
 // no per-set runs layered inside a section, sizes never restart
 // within a section. Single-set views unchanged from v3.67.
+function isMinifigPart(item) {
+  if (!item) return false;
+  if (/minifig/i.test(item.cat || '')) return true;
+  if (/minifig/i.test(item.dim || '')) return true;
+  if (/^minifig\b/i.test(item.name || '')) return true;
+  return false;
+}
 function viewSectionFor(item) {
+  if (isBottomed(partKeyOf(item))) return 'bottom';
+  if (isMinifigPart(item)) return 'minifig';
   return kindaSectionFor(item);
 }
 // Build-list row order within each type > colour group (v3.68):
@@ -3581,6 +3590,8 @@ var viewPending = [];    // ordered items not yet rendered in this view
 var semiPending = [];    // semi-covered by kinda, own section (v3.67)
 var coveredPending = []; // covered by kinda, own section (v3.67)
 var bottomPending = [];  // bottomed items not yet rendered, Find later
+var minifigPending = []; // minifig parts, very bottom section (v4.04)
+var minifigGrid = null;
 var viewRenderedKeys = {}; // card keys already in the DOM this view (v3.63 remote updates)
 var viewMainGrid = null; // the one card-grid for the main list, this view
 var semiGrid = null;     // semi-covered-by-kinda grid (v3.67)
@@ -3988,11 +3999,13 @@ function renderSetView() {
   semiPending = [];
   coveredPending = [];
   bottomPending = [];
+  minifigPending = [];
   viewRenderedKeys = {};
   viewMainGrid = null;
   semiGrid = null;
   coveredGrid = null;
   findLaterGrid = null;
+  minifigGrid = null;
   sectionBanners = {};
   sectionNotes = {};
   viewSentinel = null;
@@ -4055,7 +4068,7 @@ function renderSetView() {
   rebuildColourSelect();
   rebuildTypeSelect();
   var list = viewList();
-  var main = [], semi = [], covered = [], bottom = [];
+  var main = [], semi = [], covered = [], bottom = [], minifigs = [];
   list.forEach(function (it) {
     if (isBottomed(partKeyOf(it))) { if (cardMatches(it)) bottom.push(it); }
     else if (cardMatches(it)) {
@@ -4063,7 +4076,8 @@ function renderSetView() {
       // sections — semi-covered first, fully covered at the bottom
       // of the kinda area, Find later last of all.
       var sec = viewSectionFor(it);
-      if (sec === 'semi') semi.push(it);
+      if (sec === 'minifig') minifigs.push(it);
+      else if (sec === 'semi') semi.push(it);
       else if (sec === 'covered') covered.push(it);
       else main.push(it);
     }
@@ -4073,11 +4087,12 @@ function renderSetView() {
   semiPending = sortViewList(semi);
   coveredPending = sortViewList(covered);
   bottomPending = sortViewList(bottom);
+  minifigPending = sortViewList(minifigs);
   // v3.44 — a price sort with no prices loaded is just volume order;
   // fetch them on demand and say so (or say why they didn't load).
   var priceNote = (viewSort === 'priceAsc' || viewSort === 'priceDesc') ? viewPriceNote(main.concat(bottom)) : null;
   if (priceNote) view.appendChild(el('p', 'muted', priceNote));
-  if (!viewPending.length && !semiPending.length && !coveredPending.length && !bottomPending.length) {
+  if (!viewPending.length && !semiPending.length && !coveredPending.length && !bottomPending.length && !minifigPending.length) {
     view.appendChild(el('p', 'muted', 'No pieces match these filters — try widening the type or colour.'));
   } else {
     renderNextChunk();
@@ -4110,16 +4125,18 @@ function renderSetView() {
 // Section order is always main, semi-covered, covered, Find later —
 // a grid created late (a card moved sections on a tap) inserts
 // before any later section's banner instead of appending at the end.
-var SECTION_ORDER = ['main', 'semi', 'covered', 'bottom'];
+var SECTION_ORDER = ['main', 'semi', 'covered', 'bottom', 'minifig'];
 var SECTION_BANNERS = {
   semi: ['SEMI-COVERED BY KINDA', 'Pieces with a semi-correct placeholder for some of what is left — still hunting the rest.'],
   covered: ['COVERED BY KINDA', 'Every piece left has a semi-correct placeholder. Tap \u2248+ on a card to accept them as found (hold \u2248+ to remove one).'],
-  bottom: ['FIND LATER', 'Pieces you set aside — filtered like the main list. Hold one again to bring it back.']
+  bottom: ['FIND LATER', 'Pieces you set aside — filtered like the main list. Hold one again to bring it back.'],
+  minifig: ['MINIFIGURES', 'Every minifig part — heads, torsos, legs, accessories — gathered at the very bottom.']
 };
 function sectionGrid(key) {
   if (key === 'main') return viewMainGrid;
   if (key === 'semi') return semiGrid;
   if (key === 'covered') return coveredGrid;
+  if (key === 'minifig') return minifigGrid;
   return findLaterGrid;
 }
 function ensureSectionGrid(key) {
@@ -4152,6 +4169,7 @@ function ensureSectionGrid(key) {
   if (key === 'main') viewMainGrid = grid;
   else if (key === 'semi') semiGrid = grid;
   else if (key === 'covered') coveredGrid = grid;
+  else if (key === 'minifig') minifigGrid = grid;
   else findLaterGrid = grid;
   return grid;
 }
@@ -4182,10 +4200,11 @@ function pendingFor(key) {
   if (key === 'main') return viewPending;
   if (key === 'semi') return semiPending;
   if (key === 'covered') return coveredPending;
+  if (key === 'minifig') return minifigPending;
   return bottomPending;
 }
 function totalPending() {
-  return viewPending.length + semiPending.length + coveredPending.length + bottomPending.length;
+  return viewPending.length + semiPending.length + coveredPending.length + bottomPending.length + minifigPending.length;
 }
 
 // Render the next batch of cards. The sentinel stays last in the
