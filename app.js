@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '140'; // version = total push count (Joseph, Dec 21 2026; was v4.04 at push 127, this relabel is push 128)
+var APP_VERSION = '141'; // version = total push count (Joseph, Dec 21 2026; was v4.04 at push 127, this relabel is push 128)
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -2942,7 +2942,8 @@ function idbBackupInventories(nums) {
     };
   });
 }
-async function refreshAllSets() {
+async function refreshAllSets() { try { await refreshAllSetsInner(); } catch (e) { var m = $('refreshSetsMsg'); if (m) m.textContent = 'Refresh error: ' + (e && e.message || e); } }
+async function refreshAllSetsInner() {
   var btn = $('refreshSetsBtn'), msg = $('refreshSetsMsg');
   if (msg) msg.textContent = 'Starting refresh…';
   if (!sb || !currentUser) { if (msg) msg.textContent = 'Log in first.'; return; }
@@ -2951,6 +2952,7 @@ async function refreshAllSets() {
   // localStorage — full inventories are megabytes and stringifying
   // them into localStorage froze the phone at "Starting refresh".
   if (msg) msg.textContent = 'Backing up current inventories…';
+  await new Promise(function (r) { setTimeout(r, 50); });
   try {
     await idbBackupInventories(nums);
   } catch (e) {
