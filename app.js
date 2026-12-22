@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '136'; // version = total push count (Joseph, Dec 21 2026; was v4.04 at push 127, this relabel is push 128)
+var APP_VERSION = '137'; // version = total push count (Joseph, Dec 21 2026; was v4.04 at push 127, this relabel is push 128)
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -2933,7 +2933,12 @@ async function refreshAllSets() {
     var backup = {};
     nums.forEach(function (n) { if (INVENTORIES[n]) backup[n] = INVENTORIES[n]; });
     localStorage.setItem('bf:inv-backup', JSON.stringify({ at: new Date().toISOString(), inventories: backup }));
-  } catch (e) { /* quota: progress data is untouched either way */ }
+    var readBack = JSON.parse(localStorage.getItem('bf:inv-backup') || 'null');
+    if (!readBack || !readBack.inventories) throw new Error('backup readback failed');
+  } catch (e) {
+    if (msg) msg.textContent = 'Backup failed — refresh aborted, nothing overwritten. Free up space / screenshot this.';
+    return;
+  }
   if (btn) btn.disabled = true;
   var done = 0, failed = [], minifigLots = 0, partial = [];
   for (var i = 0; i < nums.length; i++) {

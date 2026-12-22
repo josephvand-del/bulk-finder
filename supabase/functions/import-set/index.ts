@@ -34,7 +34,7 @@ const CORS = {
 
 // Version marker: every JSON answer carries it, so a drift check is
 // one invoke (or one look at any response) instead of a dashboard dig.
-const FN_VERSION = "135";
+const FN_VERSION = "137";
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify({ ...(body as Record<string, unknown>), version: FN_VERSION }), {
@@ -378,6 +378,10 @@ Deno.serve(async (req) => {
       }
     } catch { minifigFailed++; /* best-effort: set parts still import, failure is reported, never silent */ }
 
+    // v137: a partial minifig fetch must not cache as complete.
+    if (minifigFailed > 0) {
+      return json({ ok: false, error: "minifig_incomplete", message: "Minifig parts for " + setNum + " didn't fully load (" + minifigFailed + " failed). Nothing was saved — try again in a minute.", minifig_failed: minifigFailed }, 502);
+    }
     const inventory = transformSet(meta, parts as never, catById);
 
     const { error: upErr } = await sb.from("set_inventories").upsert({
