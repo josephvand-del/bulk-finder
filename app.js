@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '158'; // version = total push count (Joseph, Dec 21 2026; was v4.04 at push 127, this relabel is push 128)
+var APP_VERSION = '159'; // version = total push count (Joseph, Dec 21 2026; was v4.04 at push 127, this relabel is push 128)
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -4047,13 +4047,14 @@ function mergeItemsForView() {
       // A merged card carries its first lot's effective colour and any
       // flag, so it displays the colour instead of a blank line, and
       // the name from whichever of its lots has one.
-      m = { merged: true, id: it.id, setKey: it.setKey, colour: effectiveColour(it), any: it.any, dim: it.dim, img: it.img, name: it.name, cat: it.cat, tier: it.tier, qty: 0, lots: [] };
+      m = { merged: true, id: it.id, setKey: it.setKey, colour: effectiveColour(it), any: it.any, dim: it.dim, img: it.img, bl: it.bl, name: it.name, cat: it.cat, tier: it.tier, qty: 0, lots: [] };
       byKey[pk] = m;
       order.push(m);
     }
     m.qty += it.qty;
     if (it.tier < m.tier) m.tier = it.tier;
     if (!m.name && it.name) m.name = it.name;
+    if (!m.bl && it.bl) m.bl = it.bl;
     m.lots.push({ setKey: it.setKey, id: it.id, qty: it.qty });
   });
   // v3.61 — fold an "any colour" group into the colour group it pictures:
