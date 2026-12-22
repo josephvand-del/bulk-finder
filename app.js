@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '165'; // version = total push count (Joseph, Dec 21 2026; was v4.04 at push 127, this relabel is push 128)
+var APP_VERSION = '166'; // version = total push count (Joseph, Dec 21 2026; was v4.04 at push 127, this relabel is push 128)
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -711,6 +711,10 @@ var LS = {
       // cached inventories (they reload from Supabase) and retry once;
       // if still failing, say so visibly instead of pretending.
       try {
+        // Expendable caches only — never counts/kinda/bottom/outbox.
+        ['bf:prices', 'bf:suggest', 'bf:nophoto', 'bf:3dready'].forEach(function (key) {
+          localStorage.removeItem(key);
+        });
         Object.keys(localStorage).forEach(function (key) {
           if (key.indexOf('bf:inv:') === 0) localStorage.removeItem(key);
         });
@@ -3043,7 +3047,6 @@ async function refreshAllSetsInner() {
         minifigLots += Number(data.minifig_lots || 0);
         if (data.minifig_failed) partial.push(nums[i]);
         INVENTORIES[nums[i]] = data.inventory;
-        try { localStorage.setItem('bf:inv:' + nums[i], JSON.stringify(data.inventory)); } catch (e) {}
         done++; doneSet[nums[i]] = 1;
         try { localStorage.setItem('bf:refreshed-bl', JSON.stringify(Object.keys(doneSet))); } catch (e) {}
       } else {
