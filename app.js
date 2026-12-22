@@ -28,7 +28,7 @@
 
 'use strict';
 
-var APP_VERSION = '4.02';
+var APP_VERSION = '4.03';
 
 /* ---------- Config ---------- */
 // Supabase project "bulk finder". The publishable key is public by
@@ -741,6 +741,9 @@ var KINDA_SOUND_B64 = 'SUQzBAAAAAAAI1RTU0UAAAAPAAADTGF2ZjYzLjE2LjEwMAAAAAAAAAAAA
 var kindaSound = (typeof Audio !== 'undefined') ? new Audio('data:audio/mpeg;base64,' + KINDA_SOUND_B64) : null;
 if (kindaSound) kindaSound.preload = 'auto';
 
+var UNDO_SOUND_B64 = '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6b26GRtoAXbuXaxLYTl+Dw98BkhEQRNM+7Qj/N/L0BiRTP/5HUwoVJdv+sIJIBAYB0s6JbSp6KHJb/gHFFJB5EwRh02w6Kxgh1XS/+46Qs7DwaET7ej+8A3a67RWKo6DNWMWCQAAB31gia1VwSw1fSsvEcCFWo7wlxYWFOxIlDrH4vndOutROEHVERax//tUZEcA8WIj1+gpEXwAAA0gAAABBaxvMzSTgAAAADSCgAAE9UlZ495X9Ef65XU//3fUkRscI+fbOH2+oSsbi3yZd8SgACSEANtyAD/7CTomdepi17F2s6/1YkOlBuWAPB2LCS5ysaj2Olnea+oWI/5EynqphpEQAIAAfnqltlFJ8gVPvMwJVxUCMFHFLH4BzFKpkv0dJ0ZdjFLdm9YwAqpdiEQBYdvASONLBzugleaaavKM2wYKP1roC6VVLKfC//tUZGgAAqMl2m4x4AQAAA0gwAAABciRfbwTgBAAADSDgAAEsC/Fr021Z6j8Z9bgq////IZCn7iVE2mzAAYBcAHzOYKiVi3INNthoOuX3PAmbAlL2FH1R82zOo9hcTGfM7/2f4OgDAH////////ITOcwgHAADiAAIjzehtAANpgaraxuUnMVIDoBRz45BoT4WDEzD3ygWyON0xSYGyKAEpy603KiYGnCkFIBpoIsyBcUZkgSoeuMbqrr1l+Qo5hk//tUZHSA0V4b13DIazAAAA0gAAABBZhFVeAZg8AkgBNIAAgEUz5P/0X+ZGhumXyKGn//pnTdM0THf+GP///Fp/5D//4H0IX+7fDDqv//9a2Eg5Kw4NtaBgAMOQ7VAQtXoWqzu5OVU3JiUWyWQ8Ou5MTmGqxgwCsB4TqERMd/qeyrmN+6NHiEhMDsrqs7v/Qj//yBw6l5A+A4OwgQBhYv0+7Q60Qhf4hChDWyRAJGAYBInAwCASTgoBWCgEJAQNHg//tUZJGAAWMRUm0h4AAUZQYCoBQAS7jtQrjaAAA+luKDACAAaPdQNFQ2JQVg0o9+JZ0QP6G5jPUvUrZv6GQMBPFFQRVMQU1FMy4xMDBVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV//tUZIgAAh4oX24ZQAQTZElAwBQABVxQ9hwTAABHjpgHgCADVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV';
+var undoSound = (typeof Audio !== 'undefined') ? new Audio('data:audio/mpeg;base64,' + UNDO_SOUND_B64) : null;
+function playUndoSound() { if (!soundOn || !undoSound) return; try { undoSound.currentTime = 0; var p = undoSound.play(); if (p && p.catch) p.catch(function(){}); } catch(e){} }
 function playKindaSound() {
   if (!soundOn || !kindaSound) return;
   try {
@@ -983,6 +986,7 @@ function setRawKinda(lot, nextRaw, queueCloud) {
     var meta = findSet(lot.setKey);
     if (meta) enqueueKindaPartSync(meta, lot, nextRaw - before);
   }
+  recordUndo({ kind: 'kinda', setKey: lot.setKey, id: lot.id, before: before, cardKey: cardKeyFor(viewItemForCard(lot)) });
   return nextRaw - before;
 }
 // Merged-card choice: a tap fills the first lot (in card order) that
@@ -3660,11 +3664,11 @@ function sizeKeyFromText(s) {
   var m = t.match(/(\d+[½¼¾]?)\s*[×x]\s*(\d+[½¼¾]?)/);
   if (m) { var a = fracNum(m[1]), b = fracNum(m[2]); if (!isNaN(a) && !isNaN(b)) return [a * b, Math.max(a, b), Math.min(a, b)]; }
   var d = t.match(/(\d+[½¼¾]?)\s*Diameter/i);
-  if (d) { var dn = fracNum(d[1]); if (!isNaN(dn)) return [dn, dn, dn]; }
+  if (d) { var dn = fracNum(d[1]); if (!isNaN(dn)) return [dn * dn * 0.785, dn, dn]; } // v4.03 audit: round footprint area, not diameter
   var mm = t.match(/Ø\s*(\d+[½¼¾]?)\s*mm/i);
-  if (mm) { var mn = fracNum(mm[1]); if (!isNaN(mn)) return [mn / 8, mn / 8, mn / 8]; }
+  if (mm) { var mn = fracNum(mm[1]) / 8; if (!isNaN(mn)) return [mn * mn * 0.785, mn, mn]; }
   var g = t.match(/(\d+)\s*Tooth/i);
-  if (g) { var tn = parseInt(g[1], 10); if (isFinite(tn)) return [tn / 8, tn / 8, tn / 8]; }
+  if (g) { var tn = parseInt(g[1], 10) / 8; if (isFinite(tn)) return [tn * tn * 0.785, tn, tn]; }
   var l = t.match(/(\d+[½¼¾]?)\s*studs?\s+long/i);
   if (l) { var n = fracNum(l[1]); if (!isNaN(n)) return [n, n, Math.min(1, n)]; }
   var bl = t.match(/(\d+[½¼¾]?)\s*L\b/);
@@ -3673,6 +3677,9 @@ function sizeKeyFromText(s) {
   if (sc) { var sn = fracNum(sc[1]); if (!isNaN(sn)) return [sn, sn, Math.min(1, sn)]; }
   var f = t.match(/(\d+)\s*\/\s*(\d+)/);
   if (f) { var fn = parseInt(f[1], 10), fd = parseInt(f[2], 10); if (fd > 0) return [fn / fd, fn / fd, fn / fd]; }
+  if (/sticker/i.test(t)) return [48, 8, 6]; // v4.03: sheet is big, was sorting as 1-stud
+  if (/^minifig$/i.test(t.trim())) return [4, 2, 2];
+  if (/minifig (torso|head|legs)/i.test(t)) return [2, 2, 1];
   return [1, 1, 1];
 }
 function sizeFromText(s) { return sizeKeyFromText(s)[0]; }
@@ -5339,6 +5346,45 @@ function setRemForPart(setKey, lot) {
 }
 
 // One tap: device first, cloud second. Never wipes local on sync failure.
+
+/* Undo (v4.03): ↩️ top-right undoes the last add/subtract move
+ * (found-count change or kinda change), plays the LEGO breaking
+ * sound Joseph picked, re-renders, and centers the undone card.
+ * Stack is session-only; undo itself is not recorded. */
+var undoStack = [];
+var undoing = false;
+function recordUndo(entry) {
+  if (undoing) return;
+  undoStack.push(entry);
+  if (undoStack.length > 50) undoStack.shift();
+  updateUndoBtn();
+}
+function updateUndoBtn() {
+  var b = (typeof document !== 'undefined') && document.getElementById('undoBtn');
+  if (b) { b.disabled = !undoStack.length; b.style.opacity = undoStack.length ? '1' : '0.35'; }
+}
+function doUndo() {
+  var e = undoStack.pop();
+  updateUndoBtn();
+  if (!e) return;
+  undoing = true;
+  try {
+    if (e.kind === 'remaining') {
+      var lot = lotRecord(e.setKey, e.id);
+      if (lot) { lot.setKey = e.setKey; changeRemaining(lot, -e.delta, { silent: true }); }
+    } else if (e.kind === 'kinda') {
+      var lot2 = lotRecord(e.setKey, e.id);
+      if (lot2) { lot2.setKey = e.setKey; setRawKinda(lot2, e.before); }
+    }
+  } finally { undoing = false; }
+  playUndoSound();
+  if (bulkViewId) renderBulkViewPreservingScroll();
+  else if (selectedKeys.length) renderSetView();
+  setTimeout(function () {
+    var card = document.querySelector('.card[data-key="' + CSS.escape(e.cardKey || '') + '"]');
+    if (card) { card.scrollIntoView({ block: 'center', behavior: 'smooth' }); card.style.outline = '3px solid #f5c518'; setTimeout(function(){ card.style.outline=''; }, 1600); }
+  }, 80);
+}
 function changeRemaining(item, delta, opts) {
   if (item.merged) {
     // A merged card has no lot of its own: minus routes through the
@@ -5366,6 +5412,7 @@ function changeRemaining(item, delta, opts) {
   // Queue the effective delta (after clamping), not the requested
   // one: the cloud applies it to its own current value (v3.63).
   if (meta) enqueuePartSync(meta, item, next - rem);
+  recordUndo({ kind: 'remaining', setKey: item.setKey, id: item.id, delta: next - rem, cardKey: cardKeyFor(viewItemForCard(item)) });
 }
 
 /* ---------- Hunting preference (v3.28) ----------
@@ -9708,6 +9755,7 @@ function bindEvents() {
   // — Joseph checks it to confirm the phone is on the latest build.
   $('appVersion').textContent = 'v' + APP_VERSION;
   $('soundToggleBtn').addEventListener('click', function () { setSoundOn(!soundOn); });
+  var ub = $('undoBtn'); if (ub) ub.addEventListener('click', doUndo); updateUndoBtn();
   $('scanBtn').addEventListener('click', openScanPicker);
   var buildableBtn = $('buildableBtn');
   if (buildableBtn) buildableBtn.addEventListener('click', openBuildableView);
